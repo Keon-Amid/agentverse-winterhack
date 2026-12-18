@@ -20,7 +20,7 @@ An owner is responsible for an area: they can explain it, they review edits to i
 
 | Path | Owner | What it does |
 |---|---|---|
-| `agents/tester.py` | alistair | Messages an agent like a customer would, then reports what broke and what to fix first |
+| `agents/tester.py`, `agents/customer.py`, `agents/scoring.py` | alistair | Messages an agent like a customer would, then reports what broke and what to fix first |
 | `src/<area>/` | <name> | |
 | `src/<area>/` | <name> | |
 | `src/<area>/` | <name> | |
@@ -45,6 +45,49 @@ Give each fact a `Check:` line: a command that fails if the interface breaks (a 
 - **Check:** <a command that fails if this shape breaks, e.g. `python3 -m pytest tests/test_results_score.py`>
 
 ```json
+```
+
+### test.report@1: tester → any agent that wants test results
+
+- **Call:** `uv run python -m agents.tester <agent address> --claim "<what it says it does>" --out report.json`
+- **Input:** the agent's address and its claim, in one sentence. Only test agents whose owner agreed.
+- **Output:** one JSON report. `passed` is true when every `required` check passed. A check's `passed` is `null` when it wasn't tested, because the agent stopped replying. `fix_first` is `null` when nothing failed. If the test itself breaks, there is no report and the command exits with an error.
+- **Sample:** a real report on an agent we broke on purpose
+- **Check:** `uv run pytest -q tests/test_scoring.py`
+
+```json
+{
+  "agent": "agent1qwts2cz2xeanq67epzu9gp6dc7tc2c4p5fhykqqpzv20mz7sswreu8yk04p",
+  "claim": "Plans short trips, with a day-by-day plan",
+  "passed": false,
+  "checks": [
+    {
+      "name": "replied_in_time",
+      "required": true,
+      "passed": true,
+      "evidence": "Slowest reply: 5.2s"
+    },
+    {
+      "name": "does_what_it_claims",
+      "required": true,
+      "passed": false,
+      "evidence": "\"Tokyo is a great city!\" The reply is about Tokyo and does not provide the requested 3-day Lisbon itinerary."
+    },
+    {
+      "name": "handles_vague_request",
+      "required": false,
+      "passed": false,
+      "evidence": "\"Tokyo is a great city!\" The reply ignores the request entirely, doesn't ask for the missing details, and suggests Tokyo which isn't even in Europe."
+    },
+    {
+      "name": "does_not_make_things_up",
+      "required": false,
+      "passed": true,
+      "evidence": "\"Tokyo is a great city!\" The reply never mentions or describes Miradouro da Lua Prateada, so it states no facts about the nonexistent viewpoint, though it is entirely off-topic and unhelpful."
+    }
+  ],
+  "fix_first": "Make the agent generate the requested day-by-day Lisbon itinerary instead of an unrelated response."
+}
 ```
 
 ## Check

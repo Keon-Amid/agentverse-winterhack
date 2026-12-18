@@ -1,103 +1,25 @@
-"""Agent tester. For now it sends one message to another agent and shows what came back.
+"""Agent tester: tries another agent like a customer would and reports what broke.
 
-Run: uv run python -m agents.tester <agent address> "<message>"
+Full test:    uv run python -m agents.tester <agent address> --claim "Plans short trips"
+One message:  uv run python -m agents.tester <agent address> "<message>"
 """
 
 import argparse
 import asyncio
+import json
 import os
 import sys
-import time
-from dataclasses import dataclass
-from datetime import UTC, datetime
-from uuid import UUID
+from dataclasses import asdict
+from pathlib import Path
 
 import aiohttp
-from uagents import Agent, Context, Protocol
-from uagents_core.contrib.protocols.chat import (
-    ChatAcknowledgement,
-    ChatMessage,
-    TextContent,
-    chat_protocol_spec,
-)
+from uagents import Agent, Context
 from uagents_core.identity import parse_identifier
-from uagents_core.types import DeliveryStatus
 
-from agents.common import chat_reply
+from agents.customer import REPLY_TIMEOUT_SECONDS, Answer, Customer, describe
+from agents.scoring import Report, ScoringError, ask_asi_one, run_test
 
-REPLY_TIMEOUT_SECONDS = 60
 MAILBOX_WAIT_SECONDS = 600
-
-
-@dataclass
-class Answer:
-    """What one message to another agent got back. `text` is None when there was no reply."""
-
-    delivered: bool
-    acknowledged: bool
-    text: str | None
-    seconds: float
-    detail: str = ""
-
-
-class Customer:
-    """Sends a chat message to an agent and waits for that agent's answer."""
-
-    def __init__(self):
-        self.protocol = Protocol(spec=chat_protocol_spec)
-        self._waiting: dict[tuple[str, UUID], asyncio.Future[str]] = {}
-        self._acknowledged: set[tuple[str, UUID]] = set()
-        self.protocol.on_message(ChatMessage)(self._on_chat)
-        self.protocol.on_message(ChatAcknowledgement)(self._on_ack)
-
-    async def ask(
-        self, ctx: Context, address: str, text: str, timeout: float = REPLY_TIMEOUT_SECONDS
-    ) -> Answer:
-        # Matching on the conversation id stops a late reply to an earlier test counting as this one.
-        key = (address, ctx.session)
-        reply = self._waiting[key] = asyncio.get_running_loop().create_future()
-        started = time.monotonic()
-        try:
-            async with asyncio.timeout(timeout):
-                status = await ctx.send(address, chat_reply(text))
-                if status.status != DeliveryStatus.DELIVERED:
-                    return self._answer(key, started, delivered=False, detail=status.detail)
-                return self._answer(key, started, text=await reply)
-        except TimeoutError:
-            return self._answer(key, started)
-        finally:
-            del self._waiting[key]
-            self._acknowledged.discard(key)
-
-    def _answer(self, key, started, delivered=True, text=None, detail="") -> Answer:
-        seconds = round(time.monotonic() - started, 1)
-        return Answer(delivered, key in self._acknowledged, text, seconds, detail)
-
-    async def _on_chat(self, ctx: Context, sender: str, msg: ChatMessage):
-        await ctx.send(
-            sender,
-            ChatAcknowledgement(timestamp=datetime.now(UTC), acknowledged_msg_id=msg.msg_id),
-        )
-        text = " ".join(c.text for c in msg.content if isinstance(c, TextContent)).strip()
-        reply = self._waiting.get((sender, ctx.session))
-        if reply is None:
-            ctx.logger.warning(f"Ignored a message outside the current test, from {sender}")
-        elif text and not reply.done():
-            reply.set_result(text)
-
-    async def _on_ack(self, ctx: Context, sender: str, msg: ChatAcknowledgement):
-        if (sender, ctx.session) in self._waiting:
-            self._acknowledged.add((sender, ctx.session))
-
-
-def describe(answer: Answer) -> str:
-    if answer.text is not None:
-        return f"REPLY after {answer.seconds}s:\n{answer.text}"
-    if not answer.delivered:
-        return f"NO REPLY: the message could not be delivered ({answer.detail})"
-    if answer.acknowledged:
-        return f"NO REPLY in {answer.seconds}s. The agent got the message but never answered."
-    return f"NO REPLY in {answer.seconds}s. The agent never confirmed getting the message."
 
 
 def agent_address(value: str) -> str:
@@ -124,12 +46,21 @@ async def wait_until_reachable(agent: Agent):
             await asyncio.sleep(2)
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Send one message to an agent, show its reply.")
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Test another agent like a customer would.")
     parser.add_argument("address", type=agent_address)
-    parser.add_argument("message")
+    parser.add_argument("message", nargs="?", help="send just this message, with no scoring")
+    parser.add_argument("--claim", help="what the agent says it does; runs the full test")
+    parser.add_argument("--out", type=Path, help="also save the report as JSON here")
     parser.add_argument("--timeout", type=float, default=REPLY_TIMEOUT_SECONDS)
     args = parser.parse_args()
+    if bool(args.message) == bool(args.claim):
+        parser.error("give either a message or --claim")
+    return args
+
+
+def main():
+    args = parse_args()
     seed = os.environ.get("AGENT_SEED")
     if not seed:
         raise SystemExit("AGENT_SEED is missing. Copy .env.example to .env and fill it in.")
@@ -145,15 +76,25 @@ def main():
     )
     customer = Customer()
     agent.include(customer.protocol, publish_manifest=True)
-    result: list[Answer] = []
+    results: list[Answer | Report] = []
+    problems: list[str] = []
+
+    async def ask(text: str) -> Answer:
+        # A new context is a new conversation, so one slow answer can't count for the next message.
+        return await customer.ask(agent._build_context(), args.address, text, args.timeout)
 
     @agent.on_event("startup")
-    async def run_once(ctx: Context):
+    async def run_once(_ctx: Context):
         try:
             await wait_until_reachable(agent)
-            result.append(await customer.ask(ctx, args.address, args.message, args.timeout))
+            if args.claim:
+                results.append(await run_test(ask, ask_asi_one, args.address, args.claim))
+            else:
+                results.append(await ask(args.message))
         except TimeoutError:
-            print("Gave up: the tester's own mailbox was never connected.")
+            problems.append("Gave up: the tester's own mailbox was never connected.")
+        except ScoringError as error:
+            problems.append(f"NO VERDICT: {error}")
         finally:
             running.cancel()
 
@@ -162,9 +103,17 @@ def main():
         loop.run_until_complete(running)
     except (asyncio.CancelledError, KeyboardInterrupt):
         pass
-    if result:
-        print(f"\nSENT: {args.message}\n{describe(result[0])}")
-    sys.exit(0 if result and result[0].text is not None else 1)
+
+    if not results:
+        sys.exit(problems[0] if problems else "Stopped before there was a result.")
+    result = results[0]
+    if isinstance(result, Report):
+        print("\n" + result.text())
+        if args.out:
+            args.out.write_text(json.dumps(asdict(result), indent=2, ensure_ascii=False) + "\n")
+        return
+    print(f"\nSENT: {args.message}\n{describe(result)}")
+    sys.exit(0 if result.text is not None else 1)
 
 
 if __name__ == "__main__":

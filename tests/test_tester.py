@@ -9,7 +9,8 @@ from uagents_core.contrib.protocols.chat import ChatAcknowledgement, ChatMessage
 from uagents_core.types import DeliveryStatus
 
 from agents.common import chat_reply
-from agents.tester import Customer, agent_address, describe
+from agents.customer import Customer, describe
+from agents.tester import agent_address
 
 THEM = "agent1them"
 
