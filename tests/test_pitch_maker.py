@@ -253,9 +253,14 @@ def test_repo_facts_come_from_the_readme_and_the_code_but_not_from_guesses(monke
     assert "What github.com/acme/scout says about itself:\nScout picks the cheapest" in told
     assert "Parts: scout: recommends an agent" in told and "verification" not in told
     assert asyncio.run(repo.with_repo("no link here")) == "no link here"
-    assert (
-        asyncio.run(repo.with_repo("see github.com/acme/private")) == "see github.com/acme/private"
-    )
+    gone = "see github.com/acme/private"
+    unread = repo.UNREAD.format(name="acme/private")
+    assert asyncio.run(repo.with_repo(gone)) == f"{gone}\n\n{unread}"
+
+    cloned = []
+    monkeypatch.setattr(repo, "_signed_in", lambda url: cloned.append(url) or "A private readme.")
+    assert "A private readme." in asyncio.run(repo.with_repo(gone, signed_in=True))
+    assert cloned == ["https://github.com/acme/private"]
 
 
 def long_writer(facts=99):
@@ -284,7 +289,7 @@ def test_a_three_minute_video_is_written_in_parts_and_changed_one_scene_at_a_tim
     made, note = asyncio.run(maker.write_scenes(chat, [], ask, seconds=180))
     total = sum(s["seconds"] for s in made)
     assert len(made) == 24 and 170 <= total <= 200
-    assert note == f"I wrote a {total // 60}:{total % 60:02d} video in 24 scenes."
+    assert note.startswith(f"I wrote a {total // 60}:{total % 60:02d} video in 24 scenes.")
     assert [(a, b) for a, b, _ in asked] == [(1, 6), (7, 12), (13, 18), (19, 24)]
     assert len(asked[1][2]["earlier"]) == 6  # each part reads what came before it
 
@@ -301,10 +306,31 @@ def test_a_three_minute_video_is_written_in_parts_and_changed_one_scene_at_a_tim
     assert len(shorter) == 4  # a clearly different length writes the video again
 
 
-def test_a_video_stops_where_the_facts_run_out():
-    ask, _ = long_writer(facts=8)
-    made, note = asyncio.run(maker.write_scenes([{"from": "customer", "text": "x"}], [], ask, 180))
-    assert len(made) == 8 and "Tell me more about it" in note
+def test_a_video_is_as_long_as_asked_even_when_the_writer_holds_back():
+    """Keon asked for 3 minutes about one sentence and got 21 seconds."""
+    ask, _ = long_writer(facts=99)
+    lazy = iter([3, 0, 6, 6, 6, 6])  # how many scenes each request really gets back
+
+    async def stingy(brief, data, schema):
+        answer, most = await ask(brief, data, schema), next(lazy, 6)
+        return {
+            k: ("" if k != "note" and int(k.rsplit("_")[-1]) > most else v)
+            for k, v in answer.items()
+        }
+
+    chat = [{"from": "customer", "text": "this is a security project i made"}]
+    made, note = asyncio.run(maker.write_scenes(chat, [], stingy, 180))
+    assert len(made) == 24 and sum(s["seconds"] for s in made) >= 180
+    assert note.startswith("I wrote a 3:12 video in 24 scenes. You didn't tell me much")
+
+    short, note = asyncio.run(maker.write_scenes(chat, [], ask, 30))
+    assert sum(s["seconds"] for s in short) >= 30 and "didn't tell me much" in note
+    brief = [{"say": "Hi.", "picture": "p", "seconds": 3} for _ in range(4)]
+    maker._fill(brief, 30)
+    assert [s["seconds"] for s in brief] == [8, 8, 7, 7]  # short lines get pauses, evenly
+    more = [*chat, {"from": "customer", "text": "ok"}]
+    again, _ = asyncio.run(maker.write_scenes(more, short, ask))
+    assert [s["seconds"] for s in again] == [s["seconds"] for s in short]  # so clips are reused
 
 
 def test_the_page_passes_the_chosen_length_and_refuses_a_silly_one(tmp_path):

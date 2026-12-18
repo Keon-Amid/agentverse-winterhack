@@ -7,6 +7,7 @@ import asyncio
 import json
 import re
 import secrets
+from functools import partial
 from pathlib import Path
 
 from aiohttp import ClientError, web
@@ -28,6 +29,8 @@ AUDIO_TYPES = {
     "video/webm": "webm", "video/mp4": "mp4",  # the camera and the voice in one file
 }  # fmt: skip
 MAX_MESSAGE = 4000
+# This page only opens on this computer, so it may use the computer's own GitHub sign-in.
+READ_HERE = partial(repo.with_repo, signed_in=True)
 AT_ONCE = 4
 MAX_SPOKEN_LINES = 12  # each line read by the AI voice is one paid request
 ROOT = web.AppKey("root", Path)
@@ -339,6 +342,8 @@ async def tell(request: web.Request) -> web.Response:
         scenes, note = await maker.write_scenes(
             chat, draft.data["scenes"], request.app[ASK], seconds
         )
+        if "(Pitch Crew could not read github.com/" in told:
+            note += " I couldn't read that GitHub repo, so I wrote this from your message alone."
         draft.data.update(chat=[*chat, {"from": "crew", "text": note}], scenes=scenes, film=None)
         draft.save()
         try:
@@ -437,7 +442,7 @@ def make_app(
     root: Path = DEFAULT_ROOT,
     ask: AskModel = maker.ask_patiently,
     runware: maker.Runware | None = None,
-    read=repo.with_repo,
+    read=READ_HERE,
 ) -> web.Application:
     app = web.Application(client_max_size=MAX_UPLOAD, middlewares=[plain_errors])
     app[ROOT] = root

@@ -74,8 +74,10 @@ Leave the fields you don't need empty.
 - say_N: the words spoken over the scene. One plain sentence of 12 to 18 words. Scene 1 shows the \
 problem and scene {count} says what to do next. The scenes between them cover who it's for, how \
 it works step by step, and what makes it different. Every scene makes one new point. Use only \
-facts from the chat. Never invent numbers, customers or features. If the chat doesn't have enough \
-facts for all your scenes, write fewer and leave the rest empty.
+facts from the chat. Never invent numbers, customers, features or how it works. Write every scene \
+you are asked for: the customer chose this length. When the chat has few facts, fill the time \
+honestly: the problem as the viewer lives it, what is at stake for them, a question to them, a \
+beat of the story on screen, and the facts you do have said in a new way.
 - picture_N: what the camera sees, in one sentence of at most 40 words: subject, setting, light, \
 camera move. \
 Each picture is drawn by an artist who can't see the other scenes, so never write "the same" or \
@@ -113,6 +115,7 @@ async def write_scenes(
     a new one is short. Asking for a clearly different length writes the video again.
     """
     length = sum(s["seconds"] for s in scenes)
+    chosen = seconds is not None  # the customer picked a length, so the video must be that long
     # No length given, or about the length it already is: change the scenes that are there.
     changing = bool(scenes) and (seconds is None or abs(seconds - length) <= max(6, length * 0.2))
     seconds = length if changing else seconds or DEFAULT_SECONDS
@@ -127,10 +130,11 @@ async def write_scenes(
         for n in range(1, last - first + 2):
             say, picture = (" ".join(answer[f"{part}_{n}"].split()) for part in ("say", "picture"))
             if say and picture:
-                kept = {k: v for k, v in before.get(picture, {}).items() if k in ("still", "own")}
-                written.append(
-                    {**kept, "say": say, "picture": picture, "seconds": seconds_for(say)}
-                )
+                old = before.get(picture, {})
+                kept = {k: v for k, v in old.items() if k in ("still", "own")}
+                # An untouched scene keeps its length too, or its filmed clip couldn't be reused.
+                length = old["seconds"] if old.get("say") == say else seconds_for(say)
+                written.append({**kept, "say": say, "picture": picture, "seconds": length})
         return written, answer["note"].strip()
 
     def plain(part: list[dict]) -> list[dict]:
@@ -153,23 +157,41 @@ async def write_scenes(
     else:
         # A new video is written a few scenes at a time, each request reading what came before.
         after, note = [], ""
-        for first in range(1, count + 1, CHUNK):
+        blanks = 0
+        while len(after) < count and blanks < 2:
+            first = len(after) + 1
             last = min(count, first + CHUNK - 1)
             written, note = await write(first, last, {"earlier": [s["say"] for s in after]})
             after += written
-            if len(written) < last - first + 1:
-                break  # the model ran out of facts
+            blanks = 0 if written else blanks + 1  # ask again once if a whole part comes back empty
+            if not chosen and len(written) < last - first + 1:
+                break  # no length was asked for, so a shorter video is fine
+        if chosen:
+            _fill(after, seconds)
+        total = sum(s["seconds"] for s in after)
         if count > CHUNK:
-            note = (
-                f"I wrote a {clock(sum(s['seconds'] for s in after))} video in {len(after)} scenes."
+            note = f"I wrote a {clock(total)} video in {len(after)} scenes."
+        told = sum(len(turn["text"].split()) for turn in chat if turn["from"] == "customer")
+        if chosen and after and told < total:  # fewer words about it than seconds of video to fill
+            note += (
+                " You didn't tell me much, so parts of it are general. Tell me what it does, who"
+                " it's for and how it works, and I'll make it specific."
             )
-            if len(after) < count:
-                note += (
-                    " That's all the facts I have. Tell me more about it and I'll make it longer."
-                )
     if not after:
         raise MediaError("I couldn't turn that into scenes. Tell me what it does and who it's for.")
     return after, note
+
+
+def _fill(scenes: list[dict], seconds: int) -> None:
+    """Give scenes a little more room until the video is as long as the customer asked.
+
+    The extra time is a pause after the words, which the voice booth shows as a rest.
+    """
+    while sum(s["seconds"] for s in scenes) < seconds:
+        roomy = [s for s in scenes if s["seconds"] < MAX_SECONDS and "own" not in s]
+        if not roomy:
+            return
+        min(roomy, key=lambda s: s["seconds"])["seconds"] += 1
 
 
 def _what_changed(before: list[dict], after: list[dict]) -> str:
