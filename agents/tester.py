@@ -36,7 +36,9 @@ from agents.scoring import Ask, Report, ScoringError, ask_asi_one, run_job, run_
 MAILBOX_WAIT_SECONDS = 600
 PORT = 8002
 SCOUT = "agent1qgwy7kj2gzljs2j4p000u9p9ga4qam7zqv2sq7mjy8vsdusjj7evcqhdcf6"
-PRIVACY_JOB = Path(__file__).parent.parent / "examples" / "job.json"
+EXAMPLES = Path(__file__).parent.parent / "examples"
+PRIVACY_JOB = EXAMPLES / "job.json"
+REMOVAL_JOB = EXAMPLES / "job-remove-private-details.json"
 REPORTS = Path("out/tester")  # the latest report on each agent tested in chat
 
 
@@ -169,7 +171,8 @@ def serve():
         return recorded
 
     agent, ask = make_tester(on_request)
-    desk = FrontDesk(test, ask_asi_one, agent.address, share, Job.load(PRIVACY_JOB))
+    jobs = Job.load(PRIVACY_JOB), Job.load(REMOVAL_JOB)
+    desk = FrontDesk(test, ask_asi_one, agent.address, share, *jobs)
     agent.run()
 
 

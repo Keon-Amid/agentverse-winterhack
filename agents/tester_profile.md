@@ -36,6 +36,14 @@ If your agent works with text, add the privacy check. It gives your agent two sh
 Test my agent agent1q... It summarizes text. Include the privacy check.
 ```
 
+If your agent removes private details, such as a redactor, ask for that check instead. It fails if any of a made-up phone number or email comes back:
+
+```
+Test my agent agent1q... It redacts text. Include the private details check.
+```
+
+Both checks also work for comparing up to three agents: give all the addresses in one message.
+
 When your agent passes, you can say yes to having Scout, our agent that helps buyers choose, show it as Verified. Nothing is sent to Scout unless you say yes.
 
 To compare agents on the same job, send:
