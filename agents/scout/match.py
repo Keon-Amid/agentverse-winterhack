@@ -41,8 +41,8 @@ def is_scout(row):
 
 
 _GROUPS = (
-    "summary summaries summarize summarizes summarizing summarized summarise summarises summarizer",
-    "voice voices speaking voiceover voiceovers tts speech narrate narrated narrating narration narrator",
+    "summary summaries summarize summarizes summarizing summarized summarise summarises summariser summarising summarised summarizer",
+    "voice voices speaking voiceover voiceovers tts narrate narrated narrating narration narrator narrates",
     "caption captions captioning subtitle subtitles subtitling",
     "image images picture pictures photo photos",
     "video videos clip clips",
@@ -50,15 +50,21 @@ _GROUPS = (
     "trade trading trades trader finance financial crypto stocks",
     "code coding coder programming software",
     "travel trip trips itinerary",
-    "translate translation translator translating",
+    "translate translates translation translator translating translated",
     "weather metar",
     "resume resumes cv",
     "music dj bpm",
-    "redact redactor redaction redacts",
+    "redact redactor redaction redacts redacting remove removes removing strip strips stripping",
+    "write writes writing writer draft drafts drafting compose composes composing",
+    "reply replies replying respond responds responding",
+    "memory remember remembers remembering memories",
+    "schedule schedules scheduling scheduler reschedule",
+    "script scripts scriptwriter storyboard",
     "avatar avatars logo logos banner banners",
     "gift gifts",
     "routing router orchestration orchestrator",
-    "tester test testing benchmark benchmarks benchmarking verify verification audit",
+    "tester test tests testing benchmark benchmarks benchmarking",
+    "audit audits auditing auditor verify verification",
     "adapter adapters",
     "joke jokes",
 )
@@ -70,12 +76,19 @@ notes note confidential privacy source links link text with from that into this 
 one should hire the and for can some agent agents job does make create instead what
 about demo cheapest give budget credits anything get would like
 project building built app tool product buy team platform using need needs turn turns
+marketplace hackathon data tools apps
 """
 _STOP = set(_FILLER.split())
 
 
+def _plain(text):
+    text = re.sub(r"https?://\S+|!\[[^]]*\]", "", text.lower())
+    text = re.sub(r"\bemail responses?\b", "email reply", text)
+    return re.sub(r"\b(?:reads?[- ]aloud|spoken audio|text[- ]to[- ]speech|mp3)\b", "voice", text)
+
+
 def terms(text: str) -> set[str]:
-    words = re.findall(r"[a-z]+", text.lower())
+    words = re.findall(r"[a-z]+", _plain(text))
     return {
         _ALIASES.get(word, word.removesuffix("s") if len(word) > 4 else word)
         for word in words
@@ -85,6 +98,8 @@ def terms(text: str) -> set[str]:
 
 def overlap(job: str, row: dict) -> tuple[int, set[str]]:
     wanted = terms(job)
+    if "reply" in wanted:
+        wanted.discard("write")
     # Voice for a video, or captions for a video, requires the named deliverable.
     if wanted & {"voice", "caption"}:
         wanted.discard("video")
@@ -93,15 +108,54 @@ def overlap(job: str, row: dict) -> tuple[int, set[str]]:
         0
     ]
     # "Video subtitles" identifies the input medium, not video generation.
-    if wanted == {"video"}:
+    if "video" in wanted:
         modifier = re.compile(r"\bvideo (?:subtitles?|captions?)\b", re.IGNORECASE)
         description = modifier.sub("", description)
         name = modifier.sub("", name)
+        description = re.sub(
+            r"\b(?:video frames?|(?:script|voiceover|narration) for (?:a )?video)\b",
+            "",
+            description,
+            flags=re.IGNORECASE,
+        )
     title = terms(name)
     body = terms(description)
     shared = wanted & (title | body)
-    if wanted & _CAPABILITIES and not shared & _CAPABILITIES:
-        shared.clear()
+    # A written speech or a voice-controlled input does not produce narration.
+    if (
+        "voice" in shared
+        and re.search(
+            r"\b(?:writer|voice assistant|voice.controlled|voiceover (?:demo )?script)\b",
+            f"{name} {description}",
+            re.IGNORECASE,
+        )
+        and not re.search(r"\b(?:mp3|tts|spoken audio|read aloud)\b", description, re.IGNORECASE)
+    ):
+        shared.remove("voice")
+    actions = shared & _CAPABILITIES
+    if not actions:
+        return 0, set()
+    # An email draft, a reply and a script have different outputs. In particular,
+    # "returns the agent's reply" describes transport, not composing a response.
+    if actions <= {"write", "reply", "schedule"}:
+        outputs = wanted & {"email", "message", "post", "article", "letter", "blog", "script"}
+        if outputs and not outputs & shared:
+            return 0, set()
+        if "reply" in actions and not re.search(
+            r"\b(?:draft|writ|compos|generat)\w* (?:\w+ ){0,4}(?:repl(?:y|ies)|responses?)\b"
+            r"|\b(?:repl(?:y|ies|ying)|respond\w*) to\b|\breply (?:writer|generator)\b",
+            f"{name} {description}",
+            re.IGNORECASE,
+        ):
+            return 0, set()
+        if (
+            "schedule" in actions
+            and "schedule" not in title
+            and not re.search(
+                r"\b(?:schedules|scheduling|reschedules)\b", description, re.IGNORECASE
+            )
+        ):
+            return 0, set()
     # A report with a summary of its own data isn't a general summarization service.
     if (
         shared == {"summary"}
@@ -122,18 +176,20 @@ def keywords(job: str, listings: list[dict]) -> list[dict]:
 
 def needs(job: str) -> list[str]:
     """Keep the buyer's order. Prefer explicit tasks over inferred supporting work."""
-    plain = re.sub(r"https?://\S+|!\[[^]]*\]", "", job.lower())
+    plain = _plain(job)
     found = []
     for word in re.findall("[a-z]+", plain):
         category = _ALIASES.get(word)
         if category and category not in found:
             found.append(category)
+    if "reply" in found and "write" in found:
+        found.remove("write")
     if (
         "demo" in plain
         and re.search(r"\b(?:record|recording|narrate)\b", plain)
         and "voice" not in found
     ):
-        found.append("voice")
+        found.extend(["voice", "script"])
     if re.search(r"\buagents?\b|multi-agent framework", plain):
         # In framework READMEs, "code" often labels a documentation example.
         if "framework" in plain and "code" in found:
@@ -141,6 +197,10 @@ def needs(job: str) -> list[str]:
         for category in ("adapter", "tester", "routing"):
             if category not in found:
                 found.append(category)
+    if not found and re.search(r"\bcustomer support (?:bot|chatbot)\b", plain):
+        found.extend(["routing", "memory"])
+    if not found and re.search(r"\b(?:agents? that )?work well together\b", plain):
+        found.extend(["adapter", "routing"])
     return found[:3]
 
 
@@ -309,11 +369,18 @@ def general_matches(listings):
 
 def _strict(job, listings, project):
     tasks = needs(job) if project else []
+    if len(tasks) == 2 and "video" in tasks and set(tasks) & {"voice", "caption"}:
+        tasks.remove("video")
     matches = []
     for task in tasks or [job]:
         for row in listings:
-            score, shared = overlap(task, row)
-            if task in {"adapter", "tester", "routing"} and task not in terms(row["name"]):
+            query = job if task in {"write", "reply", "schedule"} else task
+            score, shared = overlap(query, row)
+            if query != task and task not in shared:
+                continue
+            if task in {"adapter", "tester", "routing", "memory"} and task not in terms(
+                row["name"]
+            ):
                 continue
             if not score:
                 continue
@@ -337,13 +404,19 @@ def _strict(job, listings, project):
                 )
             ):
                 score += 1
-            if "voice" in shared and re.search(
-                r"voiceover (?:demo )?script", row["description"], re.IGNORECASE
+            # A converter tied to another input (a PDF, photo, etc.) is not a demo maker.
+            if (
+                task == "video"
+                and re.search(r"\bdemo video\b", job, re.IGNORECASE)
+                and not re.search(
+                    r"\b(?:(?:demo|submission|project|pitch) (?:videos?|reels?)|"
+                    r"(?:creates?|makes?|generates?|renders?) (?:a |your )?videos?|repo|github)\b",
+                    f"{row['name']} {_claim(row)}",
+                    re.IGNORECASE,
+                )
             ):
-                score = 0.5
-                fit = "writes a voiceover script only, no audio promised"
-            else:
-                fit = _fit(row, shared)
+                continue
+            fit = _fit(row, shared)
             matches.append(dict(row, need=task, score=score, fit=fit))
     return matches
 
@@ -408,29 +481,17 @@ def _project_need(label, row):
 
 
 def local_matches(job, listings, project=False):
-    """Keyword fallback: exact categories first, then related project needs."""
+    """Use only named tasks. Broad project topics cannot rescue a missing action."""
     matches = _strict(job, listings, project)
-    wanted = _words(re.sub(r"https?://\S+", "", job))
-    position = {word: job.lower().find(word) for word in wanted}
-    concepts = sorted(
-        (min(position[w] for w in buyer & wanted), label)
-        for label, buyer, _ in _CONCEPTS
-        if buyer & wanted
-    )
-    if not project:
-        if not matches and concepts:
-            matches = _serving(concepts[0][1], listings, 1)
-        return matches
-    tasks = needs(job)
-    if concepts and not tasks:
-        # A named need beats words that merely appear in a listing title.
-        matches = []
-    for _, label in concepts:
-        if label == "agent testing" and "tester" in tasks:
-            continue
-        matches += _serving(label, listings, 1, skip={row["name"] for row in matches})
-    for row in matches:
-        row["need"] = _project_need(row["need"], row)
+    if project:
+        tasks = needs(job)
+        # A broad trading project can also use specialists named by financial terms.
+        if "trade" in tasks:
+            matches += _serving(
+                "trading and market data", listings, 1, skip={row["name"] for row in matches}
+            )
+        for row in matches:
+            row["need"] = _project_need(row["need"], row)
     return matches
 
 
@@ -449,21 +510,24 @@ _COMMON = (
     "Choose only from the listings shown, by index. "
 )
 _FORMAT = (
-    "Return matches as newline-separated rows: need|index|strength|fit. Strength 3 exact, "
-    "2 clearly helps. Omit general help. Fit: at most 10 words on what the listing "
-    "does for the need. Decide quickly. No other text."
+    "For each candidate state what it actually delivers in a few words and judge it: "
+    "fit = performs the buyer's task, partial = performs a concrete step the buyer asked for, "
+    "no = merely shares a subject or does something else. Preserve the requested output. "
+    "Examples: draft email replies / removes emails from text or drafts outreach = no. "
+    "Narration voice / writes a pitch script to read aloud = partial at most. "
+    "Voice / returns spoken audio = fit. "
+    "Only return fit or partial. An empty string is correct and expected when nothing does "
+    "the task. Return matches as newline-separated need|index|fit or partial|what it does. "
+    "No other text."
 )
 _PROJECT = (
-    _COMMON + "Name up to three distinct needs of the project and for each need the two listings "
-    "that help most, from different creators. Split broad projects into concrete tasks. "
-    "Skip listings that only recommend or rank "
-    "marketplace listings. " + _FORMAT
+    _COMMON + "Choose up to three distinct tasks in the project and up to two listings "
+    "per task from different creators. Skip marketplace recommenders. " + _FORMAT
 )
-_SINGLE = (
-    _COMMON + "Give up to four listings that do the buyer's job, best first, under one short need "
-    "label. Return an empty string if no listing does it. " + _FORMAT
+_SINGLE = _COMMON + "Choose up to four listings for one short need label, best first. " + _FORMAT
+_ROW = re.compile(
+    r"([^|\n]+)\|[ \t]*([0-9]{1,9})[ \t]*\|[ \t]*(fit|partial|no)[ \t]*\|([^|\n]+)", re.IGNORECASE
 )
-_ROW = re.compile(r"([^|\n]+)\|\s*(\d+)\s*\|\s*([123])\s*\|\s*([^|\n]+)")
 _cache: dict[tuple, list[tuple]] = {}
 _pending: dict[tuple, asyncio.Future] = {}
 
@@ -484,26 +548,38 @@ def parse_matches(text: str, listings: list[dict], project=False) -> list[tuple]
     limit = 3 if project else 1
     order, rows = [], []
     for found in _ROW.finditer(text):
-        need, index, strength, fit = (part.strip() for part in found.groups())
+        need, index, verdict, fit = (part.strip() for part in found.groups())
         need = " ".join(need.casefold().strip("-*\"'{} ").split())[:40]
-        if not need or not index.isascii() or int(index) >= len(listings):
+        fit = " ".join(fit.strip("\"'} ").split())
+        strength = {"fit": 3, "partial": 2}.get(verdict.lower())
+        if not strength or not need or not fit or int(index) >= len(listings):
             continue
+        if project:
+            need = _project_need(need, listings[int(index)])
         if need not in order:
             if len(order) >= limit:
                 continue
             order.append(need)
         if any(row[:2] == (need, int(index)) for row in rows):
             continue
-        rows.append((need, int(index), int(strength), " ".join(fit.strip("\"'} ").split())))
+        rows.append((need, int(index), strength, fit))
     return rows
 
 
-def _model_matches(rows, listings):
+def _model_matches(rows, listings, job):
+    # A model can mistake outreach for replying, or a calendar mention for scheduling.
+    # Require evidence in the listing itself for these easily confused actions.
+    tasks = set(needs(job))
+    check_action = tasks and tasks <= {"reply", "write", "schedule", "redact"}
     matches = []
     for need, index, strength, fit in rows:
         row = listings[index]
-        fit = fit or _clause(row, set())
-        if strength == 1 or "general hackathon" in (need + " " + fit).casefold():
+        if (
+            (check_action and not overlap(job, row)[0])
+            or strength not in (2, 3)
+            or not fit
+            or "general hackathon" in (need + " " + fit).casefold()
+        ):
             continue
         matches.append(dict(row, need=need, score=strength, fit=shorten(fit, 115, placeholder="…")))
     return matches
@@ -513,10 +589,8 @@ async def _ask(key, job, shown, project):
     result = await ask_asi_one(
         _PROJECT if project else _SINGLE, {"buyer": job, "listings": _table(shown)}, _SCHEMA
     )
-    text = result["matches"].strip()
-    rows = parse_matches(text, shown, project)
-    if text and not rows:
-        raise ValueError("No usable rows in the model's answer")
+    text = result.get("matches") if isinstance(result, dict) else None
+    rows = parse_matches(text, shown, project) if isinstance(text, str) else []
     if len(_cache) >= 64:
         _cache.pop(next(iter(_cache)))
     _cache[key] = rows
@@ -527,21 +601,6 @@ def _finished(key, task):
     _pending.pop(key, None)
     if not task.cancelled():
         task.exception()  # Already logged by the caller, or too late to matter.
-
-
-def _complete_project(job, matches, shown):
-    """Recover explicit needs omitted by the model or hidden by duplicate labels."""
-    for row in matches:
-        row["need"] = _project_need(row["need"], row)
-    covered = {r["need"] for r in matches}
-    if len(covered) < 3 and needs(job):
-        known = {r["name"] for r in matches}
-        for row in _strict(job, shown, True):
-            row["need"] = _project_need(row["need"], row)
-            if row["name"] not in known and row["need"] not in covered:
-                # Local title overlap alone cannot outrank an exact model fit.
-                matches.append(dict(row, score=min(2, row["score"])))
-    return matches
 
 
 async def rank(job: str, listings: list[dict], project=False, cap=None) -> list[dict]:
@@ -560,15 +619,11 @@ async def rank(job: str, listings: list[dict], project=False, cap=None) -> list[
                     task = _pending[key] = asyncio.ensure_future(_ask(key, job, shown, project))
                     task.add_done_callback(lambda done: _finished(key, done))
                 rows = await asyncio.wait_for(asyncio.shield(task), MODEL_TIMEOUT)
-            matches = _model_matches(rows, shown)
-            if matches and project:
-                return _complete_project(job, matches, shown)
-            if matches:
-                return matches
-            if not project:
-                return local_matches(
-                    job, [r for r in listings if r["price"] > cap] if cap is not None else []
-                )
+            matches = _model_matches(rows, shown, job)
+            if not matches and cap is not None:
+                # Only unseen, unaffordable rows can supply a budget explanation.
+                return _strict(job, [r for r in listings if r["price"] > cap], project)
+            return matches
         except Exception as error:  # noqa: BLE001 Any model problem falls back to keywords.
             logging.getLogger(__name__).warning(
                 "Model ranking failed (%s). Using keyword matching.", type(error).__name__

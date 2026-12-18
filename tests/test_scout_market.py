@@ -93,12 +93,12 @@ def test_model_failure(monkeypatch, error):
 
 def test_model_uses_local_prices_and_validates_indices(monkeypatch):
     monkeypatch.setenv("ASI_ONE_API_KEY", "offline")
-    ask = AsyncMock(return_value={"matches": "visuals|3|3|Draws pictures", "price": 0})
+    ask = AsyncMock(return_value={"matches": "visuals|3|fit|Draws pictures", "price": 0})
     monkeypatch.setattr(match, "ask_asi_one", ask)
     result = asyncio.run(match.rank("visuals", ROWS))
     assert result == [dict(ROWS[3], need="visuals", score=3, fit="Draws pictures")]
-    ask.return_value = {"matches": "voice|-1|3|Fake service"}
-    assert asyncio.run(match.rank("voice", ROWS)) == match.local_matches("voice", ROWS)
+    ask.return_value = {"matches": "voice|-1|fit|Fake service"}
+    assert asyncio.run(match.rank("voice", ROWS)) == []
 
 
 def test_partial_refresh_skips_bad_rows():

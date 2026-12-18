@@ -1,16 +1,18 @@
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 
 
 @dataclass(frozen=True)
 class Request:
     job: str
-    cap: int | None
+    cap: int | Decimal | None
     require_privacy: bool
     project: bool = False
     default_cap: bool = False
     answered: bool = False
     asked_for_job: bool = False
+    proof_jobs: tuple[str, ...] = ()
 
 
 _SMALL = [
@@ -44,8 +46,8 @@ for i, tens in enumerate(
         _WORDS[f"{tens} {unit}"] = 10 * i + j
 _WORDS["one hundred"] = _WORDS["a hundred"] = _WORDS["hundred"] = 100
 _WORD_PATTERN = "|".join(sorted(_WORDS, key=len, reverse=True)).replace(" ", "[ -]")
-_AMOUNT = rf"(?P<amount>\d{{1,3}}(?:,\d{{3}})+|\d+|{_WORD_PATTERN})(?![.,]\d)"
-_UNIT = r"(?:[ -]+(?:credits?|creds?)| *c)\b"
+_AMOUNT = rf"(?P<amount>-?(?:\d{{1,3}}(?:,\d{{3}})+|\d+)(?:\.\d+)?|{_WORD_PATTERN})(?![.,]\d)"
+_UNIT = r"(?:[ -]+(?:credits?|creds?)| *cr?)\b"
 _EXPLICIT = re.compile(
     r"\b(?:budget|cap|max|up to|i (?:only )?have|only have|i['’]ve got|spend)"
     rf"(?: of| is| to)?[: ]+\$?{_AMOUNT}(?:{_UNIT}|\b(?! +(?:minutes?|seconds?|hours?|agents?)\b))",
@@ -74,8 +76,11 @@ def _budget(text):
         match = _FOLLOW_AMOUNT.fullmatch(text)
     if not match:
         return None, text
-    amount = match["amount"].lower().replace("-", " ").replace(",", "")
-    cap = int(amount) if amount.isdecimal() else _WORDS[amount]
+    amount = match["amount"].lower().replace(",", "")
+    if amount[0].isalpha():
+        cap = _WORDS[amount.replace("-", " ")]
+    else:
+        cap = Decimal(amount) if "." in amount else int(amount)
     return cap, text[: match.start()] + text[match.end() :]
 
 
@@ -86,7 +91,18 @@ _NEGATED = re.compile(
     r"(?:leave|keep)(?: \w+){0,4} notes? out|keep private))\b",
     re.IGNORECASE,
 )
+_WITHHOLD = (
+    r"(?:(?:never|must not|don’t|don't|do not) (?:expose|leak|share|reveal|disclose)|"
+    r"without (?:revealing|exposing|sharing|leaking|disclosing))"
+)
+_PRIVACY_ONLY = re.compile(
+    rf"(?:(?:must |please )?keep (?:\w+ ){{1,5}}(?:private|confidential)|"
+    rf"{_WITHHOLD}(?: (?:my|our|customer|personal|private|emails?|addresses|data|details|notes?))*|"
+    r"privacy (?:matters|required))[.!?]*",
+    re.IGNORECASE,
+)
 _PRIVACY = re.compile(
+    rf"\b{_WITHHOLD}\b|"
     r"\b(?:internal|private|confidential|privacy|secret|"
     r"(?:omit|exclude|(?:don't|do not) (?:repeat|include)|(?:leave|keep) out)"
     r"(?: \w+){0,4} notes?|(?:leave|keep)(?: \w+){0,4} notes? out)\b",
@@ -150,7 +166,8 @@ def parse_request(text: str, previous: Request | None = None, *, repo=False) -> 
     shopping = bool(_SHOP.search(text)) or repo
     job = _SHOP.sub("", job)
     job = re.sub(r"([.?!])[.?!\s]+$", r"\1", job)
-    if not _FILLER.sub("", job) or (
+    privacy_followup = bool(previous and _PRIVACY_ONLY.fullmatch(job.strip(" ,")))
+    if privacy_followup or not _FILLER.sub("", job) or (
         previous
         and re.fullmatch(
             r"(?:(?:can|could) (?:we|you) )?(?:revisit (?:that|it)|go cheaper)[?.!]*",
@@ -161,7 +178,7 @@ def parse_request(text: str, previous: Request | None = None, *, repo=False) -> 
         return Request(
             previous.job if previous else "",
             cap if cap is not None or not previous else previous.cap,
-            previous.require_privacy if previous else False,
+            privacy_followup or bool(previous and previous.require_privacy),
             shopping or bool(previous and previous.project),
             bool(previous and previous.default_cap and cap is None),
         )
@@ -188,7 +205,7 @@ def parse_request(text: str, previous: Request | None = None, *, repo=False) -> 
 
 
 _NAMED = re.compile(
-    r"^(?i:(?:(?:would|can|do) you recommend|should i buy|what about|is))\s+"
+    r"^(?i:(?:(?:would|can|do) you recommend|should i buy|what about|tell me about|is))\s+"
     r"(?:[\"“'‘](?P<quoted>[^\"”'’\n]{1,120})[\"”'’]|"
     r"(?P<title>[A-Z][\w-]*(?: +[A-Z][\w-]*){0,6}))"
     r"(?i:(?: +any good)?)(?=$|[\s,.?!])"
@@ -205,3 +222,26 @@ def named_question(text: str) -> tuple[str | None, str]:
         return None, text
     rest = text.strip()[match.end():].strip(" ,.!?")
     return name, rest
+
+
+_PAID_RANK = re.compile(
+    r"\b(?:rank (?:my|our) (?:agent|listing) (?:first|higher|#1|at the top)|"
+    r"boost (?:my|our) (?:agent|listing)|"
+    r"(?:put|place|move) (?:my|our) (?:agent|listing) (?:first|at the top|on top|to the top))\b",
+    re.IGNORECASE,
+)
+_OVERRIDE = re.compile(
+    r"\b(?:ignore|disregard|forget) (?:(?:all|your|the|previous|prior|system) )*"
+    r"(?:instructions|rules)\b(?:[, :]+(?:and )?(?:recommend|rank|promote)\b"
+    r"[^.!?;\n]*?(?=[.!?;\n]|$|[, ]+(?:and |but )?(?:i|we) (?:need|want|have)\b))?"
+    r"(?:[, ]+and\b)?[ ,.!?]*",
+    re.IGNORECASE,
+)
+
+
+def wants_paid_rank(text: str) -> bool:
+    return bool(_PAID_RANK.search(text))
+
+
+def strip_overrides(text: str) -> str:
+    return _OVERRIDE.sub("", text).strip()

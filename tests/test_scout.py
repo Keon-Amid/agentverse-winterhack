@@ -253,7 +253,7 @@ def test_help_and_missing_job():
     assert "Scout" in chat.handle("Hi!")
     assert "Benchmark" in chat.handle("what can you do?")
     assert "What are you building" in chat.handle("I have 20 credits")
-    assert "No relevant marketplace listings" in chat.handle("Repair a bicycle")
+    assert "No marketplace listing does this: Repair a bicycle." in chat.handle("Repair a bicycle")
     assert json.loads(chat.PLAN.read_text())["cap"] == 20
 
 
@@ -338,6 +338,8 @@ def test_recover_previous_job(middle):
 @pytest.mark.parametrize(
     "text, cap",
     [
+        ("ten credits", 10),
+        ("hundred credits", 100),
         ("fifty credits", 50),
         ("one hundred credits", 100),
         ("ninety-nine credits", 99),
@@ -380,6 +382,14 @@ def test_budget_phrases(text, cap):
         ("exclude the note", True),
         ("don't repeat the note", True),
         ("don’t include my notes", True),
+        ("never expose my email in captions", True),
+        ("must not leak", True),
+        ("keep emails confidential", True),
+        ("don't share my data", True),
+        ("search without revealing emails", True),
+        ("privacy matters", True),
+        ("do not disclose customer addresses in summaries", True),
+        ("redact PII from images", False),
         ("privacy doesn't matter, I have 20 credits", False),
         ("no privacy needs", False),
         ("don't exclude notes", False),

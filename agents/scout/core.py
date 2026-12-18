@@ -1,5 +1,6 @@
 """Deterministic scout.plan@4 selection and explanations."""
 
+from decimal import Decimal
 from itertools import combinations
 
 from .market import valid_price
@@ -39,7 +40,9 @@ def _basket(ranked, cap):
     return []
 
 
-def build_plan(job: str, cap: int, require_privacy: bool, entries: list, *, project=False) -> dict:
+def build_plan(
+    job: str, cap: float | Decimal, require_privacy: bool, entries: list, *, project=False
+) -> dict:
     """Use local matching for direct calls, or the enriched matches from chat."""
     entries = [
         e
@@ -82,15 +85,23 @@ def build_plan(job: str, cap: int, require_privacy: bool, entries: list, *, proj
     candidates = {}
     for row in ranked:
         candidates.setdefault(row["name"], {key: row[key] for key in fields})
+    # The reply resolves names to public candidates. Duplicate names can map
+    # to a different price than the row chosen by the basket optimizer.
+    shopping_list = []
+    total = 0
     for row in basket:
-        candidates[row["name"]]["fit"] = row["fit"]
+        price = candidates[row["name"]]["price"]
+        if price <= cap and total + price <= cap:
+            candidates[row["name"]]["fit"] = row["fit"]
+            shopping_list.append(row["name"])
+            total += price
     selected = next(iter(candidates), None)
     reasons = [
         f"{selected} — {candidates[selected]['fit']}"
         if selected
         else "I recommend no purchase. No relevant marketplace listings qualify within budget."
     ]
-    if project and len(basket) < 3:
+    if project and len(shopping_list) < 3:
         reasons.append(
             "The marketplace has no more good fits from different creators within budget."
         )
@@ -103,15 +114,15 @@ def build_plan(job: str, cap: int, require_privacy: bool, entries: list, *, proj
         unit = "credit" if price == 1 else "credits"
         reasons.append(
             f"Closest: {closest['name']}{team_label(closest)} by {closest['creator']} "
-            f"at {price} {unit}, {price - cap} over your budget."
+            f"at {price} {unit}, {price - Decimal(str(cap))} over your budget."
         )
     return {
         "job": job,
-        "cap": cap,
+        "cap": float(cap) if isinstance(cap, Decimal) else cap,
         "require_privacy": require_privacy,
         "candidates": list(candidates.values()),
         "selected": selected,
-        "shopping_list": [row["name"] for row in basket],
+        "shopping_list": shopping_list,
         "reason": "\n".join(reasons),
         "refs": refs,
     }

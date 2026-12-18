@@ -7,6 +7,7 @@ import logging
 import re
 from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from http.client import HTTPException
 from pathlib import Path
 from time import monotonic
@@ -28,10 +29,20 @@ from .match import (
     team_label,
     terms,
 )
-from .parse import Request, named_question, parse_request, wants_help, wants_verification_status
+from .parse import (
+    Request,
+    named_question,
+    parse_request,
+    strip_overrides,
+    wants_help,
+    wants_paid_rank,
+    wants_verification_status,
+)
 
 PLAN = Path("out/scout/plan.json")
 PAYMENT = "Payment never improves a recommendation."
+NEGATIVE_BUDGET = "A budget can't be negative. Tell me how many credits you have."
+ASK_JOB = "What are you building? A short description like “a narrated demo” works."
 PRIVACY_TESTING = (
     f"Sellers can message Benchmark {BENCHMARK} with "
     '"Test my agent agent1q... It does X. Include the privacy check".'
@@ -222,6 +233,8 @@ def _reply(request, plan, listings, fetched, skipped, *, general=False):
     picks = [candidates[name] for name in names]
     total = sum(c["price"] for c in picks)
     summary = f"Total {_credits(total)}, {_credits(request.cap - total)} left."
+    if isinstance(request.cap, Decimal):
+        summary = f"Budget {_credits(request.cap)}. {summary}"
     blocks = []
     if picks:
         intro = (
@@ -241,11 +254,21 @@ def _reply(request, plan, listings, fetched, skipped, *, general=False):
         if not fit.endswith((".", "!", "?", "…")):
             fit += "."
         blocks.append(f"- **{name}**{label} by {creator}, {_credits(c['price'])}. {badge}. {fit}")
-    if offer := _proof_offer(listings, picks):
+    proof_jobs = request.proof_jobs
+    job = " ".join(request.job.casefold().split()).strip(" .!?")
+    if len(proof_jobs) < 2 and job not in proof_jobs and (offer := _proof_offer(listings, picks)):
         blocks.append(offer)
+        proof_jobs += (job,)
     reasons = plan["reason"].splitlines()
     blocks.extend(reasons[1:])
     if not picks:
+        if not general and len(reasons) == 1 + int(request.project):
+            need = re.sub(
+                r"^(?:(?:i|we) (?:need|want) )?(?:an? (?:agent|tool) (?:that |to )?)?",
+                "", request.job, flags=re.IGNORECASE,
+            )
+            need = " ".join(need.split()[:12]).strip(" ,.!?")
+            reasons[0] = f"I recommend no purchase. No marketplace listing does this: {need}."
         blocks.insert(0, reasons[0])
         blocks.append(summary)
     if skipped:
@@ -261,7 +284,7 @@ def _reply(request, plan, listings, fetched, skipped, *, general=False):
     if not request.answered:
         blocks.append(PAYMENT)
     source = f"Based on {len(listings)} marketplace listings as of {fetched:%H:%M}."
-    return "\n\n".join([*blocks, source])
+    return "\n\n".join([*blocks, source]), proof_jobs
 
 
 def _remember(sender, request):
@@ -287,6 +310,12 @@ async def respond(text: str, session: tuple | None = None, *, purchases=None) ->
             if answer:
                 return answer
         text = text[:4000]
+        if wants_paid_rank(text):
+            return f"{PAYMENT} Scout ranks by fit, then Benchmark results, then price."
+        cleaned = strip_overrides(text)
+        if not cleaned and text.strip():
+            return ASK_JOB
+        text = cleaned
         if wants_help(text):
             return HELP
         if wants_verification_status(text):
@@ -305,9 +334,12 @@ async def respond(text: str, session: tuple | None = None, *, purchases=None) ->
             del _sessions[oldest]
         previous = _previous if sender is None else _sessions.get(sender, (0, None))[1]
         answered = bool(previous and previous.answered)
+        proof_jobs = previous.proof_jobs if previous else ()
         name, rest = named_question(text)
         missing = ""
         catalog = None
+        if name and "-" in rest and (parse_request(rest).cap or 0) < 0:
+            return NEGATIVE_BUDGET
         if name:
             catalog = await asyncio.to_thread(_load)
             row = _lookup(name, catalog[0])
@@ -325,6 +357,8 @@ async def respond(text: str, session: tuple | None = None, *, purchases=None) ->
         if link and previous and previous.job:
             previous = None
         request = parse_request(github.LINK.sub("", text), previous, repo=bool(link))
+        if request.cap is not None and request.cap < 0:
+            return NEGATIVE_BUDGET
         if link:
             description = await github.readme(link[0].rstrip(".,!)"))
             if not description:
@@ -340,15 +374,13 @@ async def respond(text: str, session: tuple | None = None, *, purchases=None) ->
                 request = replace(request, project=True)
             if request.cap is None:
                 request = replace(request, cap=100, default_cap=True)
-        request = replace(request, answered=answered)
+        request = replace(request, answered=answered, proof_jobs=proof_jobs)
         pending = request
         general = not request.job
         if general:
             if missing or not previous or not previous.asked_for_job:
                 _remember(sender, replace(request, asked_for_job=True))
-                return missing + (
-                    "What are you building? A short description like “a narrated demo” works."
-                )
+                return missing + ASK_JOB
             # Keep the buyer's budget pending for their next concrete request.
             request = replace(
                 request,
@@ -375,8 +407,8 @@ async def respond(text: str, session: tuple | None = None, *, purchases=None) ->
             request.job, request.cap, request.require_privacy, matches, project=request.project
         )
         await asyncio.to_thread(_save_plan, plan, session)
-        answer = _reply(request, plan, listings, fetched, skipped, general=general)
-        _remember(sender, replace(pending, answered=True))
+        answer, proof_jobs = _reply(request, plan, listings, fetched, skipped, general=general)
+        _remember(sender, replace(pending, answered=True, proof_jobs=proof_jobs))
         return missing + answer
     except Exception:
         logging.getLogger(__name__).exception("Scout request failed")

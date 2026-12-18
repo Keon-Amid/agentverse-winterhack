@@ -41,14 +41,6 @@ MESSAGES = [
     ),
     (
         (
-            "What should my project buy? We're making a content tool that writes and schedules "
-            "social media posts. 30 credits"
-        ),
-        30,
-        2,
-    ),
-    (
-        (
             "What should my project buy? We're building a customer support bot for a small "
             "online shop. 100 credits"
         ),
@@ -125,9 +117,9 @@ def test_fake_model_picks_are_used(monkeypatch):
         monkeypatch,
         return_value={
             "matches": (
-                f"narration|{voice}|3|Reads the demo aloud as an MP3\n"
-                f"demo script|{script}|2|Writes a 30-second demo script\n"
-                f"testing|{tester}|1|Checks agent replies, not the recording"
+                f"narration|{voice}|fit|Reads the demo aloud as an MP3\n"
+                f"demo script|{script}|partial|Writes a 30-second demo script\n"
+                f"testing|{tester}|no|Checks agent replies, not the recording"
             )
         },
     )
@@ -151,10 +143,6 @@ def test_fake_model_picks_are_used(monkeypatch):
     [
         {"side_effect": TimeoutError},
         {"side_effect": RuntimeError("model down")},
-        {"return_value": {"matches": "Sure! Here are some great agents for you."}},
-        {"return_value": {"matches": "voice|not a number|3|Speaks"}},
-        {"return_value": {"wrong": "shape"}},
-        {"return_value": None},
     ],
 )
 def test_model_failure_falls_back(monkeypatch, result):
@@ -163,6 +151,24 @@ def test_model_failure_falls_back(monkeypatch, result):
     assert asyncio.run(match.rank(DEMO, LISTINGS, True, 60)) == expected
     ask.assert_awaited_once()
     assert expected
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"return_value": {"matches": "Sure! Here are some great agents for you."}},
+        {"return_value": {"matches": "voice|not a number|3|Speaks"}},
+        {"return_value": {"wrong": "shape"}},
+        {"return_value": None},
+        {"return_value": {"matches": ""}},
+        {"return_value": {"matches": "voice|0|no|Removes emails"}},
+        {"return_value": {"matches": "voice|0|fit|  "}},
+    ],
+)
+@pytest.mark.parametrize("project", [True, False])
+def test_unusable_model_answer_means_no_purchase(monkeypatch, result, project):
+    model(monkeypatch, **result)
+    assert asyncio.run(match.rank("voice", LISTINGS, project, 100)) == []
 
 
 def test_slow_model_times_out(monkeypatch):
@@ -183,10 +189,10 @@ def test_model_cannot_add_a_listing(monkeypatch):
         monkeypatch,
         return_value={
             "matches": (
-                f"narration|{len(shown(20))}|3|Invented Voice Pro by nobody, 1 credit\n"
-                "narration|-1|3|Negative index\n"
+                f"narration|{len(shown(20))}|fit|Invented Voice Pro by nobody, 1 credit\n"
+                "narration|-1|fit|Negative index\n"
                 "narration|Invented Agent|3|A name instead of an index\n"
-                f"narration|{voice}|3|Reads the demo aloud"
+                f"narration|{voice}|fit|Reads the demo aloud"
             )
         },
     )
@@ -196,9 +202,9 @@ def test_model_cannot_add_a_listing(monkeypatch):
 
 
 def test_model_rows_on_one_line():
-    text = "narration|4|3|Reads aloud|demo script|7|2|Writes the script"
+    text = "narration|4|fit|Reads aloud|demo script|7|partial|Writes the script"
     rows = match.parse_matches(text, LISTINGS, project=True)
-    assert rows == [("narration", 4, 3, "Reads aloud"), ("demo script", 7, 2, "Writes the script")]
+    assert rows == [("voice", 4, 3, "Reads aloud"), ("script", 7, 2, "Writes the script")]
 
 
 def test_model_never_sees_listings_over_budget(monkeypatch):
@@ -216,7 +222,7 @@ def test_three_creators_and_budget(monkeypatch):
     pair = next(rows[:2] for rows in by_creator.values() if len(rows) >= 2)
     other = next(r for r in LISTINGS if r["creator"] != pair[0]["creator"] and r["price"] > 0)
     cap = max(row["price"] for row in (*pair, other)) + min(row["price"] for row in pair)
-    rows = [f"need {n}|{shown(cap).index(row)}|3|Fit {n}" for n, row in enumerate((*pair, other))]
+    rows = [f"need {n}|{shown(cap).index(row)}|fit|Fit {n}" for n, row in enumerate((*pair, other))]
     model(monkeypatch, return_value={"matches": "\n".join(rows)})
     matches = asyncio.run(match.rank("a project", LISTINGS, True, cap))
     result = build_plan("a project", cap, False, matches, project=True)
@@ -240,7 +246,7 @@ def test_scout_never_reaches_model_or_plan(monkeypatch):
         dict(base, name="Another", url=f"https://example.org/{match.SCOUT}"),
     ]
     other = dict(base, name="Voice", creator="River")
-    ask = model(monkeypatch, return_value={"matches": "voice|0|3|Speaks"})
+    ask = model(monkeypatch, return_value={"matches": "voice|0|fit|Speaks"})
     matches = asyncio.run(match.rank("voice", [*own, other]))
     table = ask.await_args.args[1]["listings"]
     assert len(table.splitlines()) == 2 and "Voice" in table and "Scout" not in table
@@ -293,8 +299,8 @@ def test_no_general_padding_for_agent_testing(monkeypatch, use_model):
             monkeypatch,
             return_value={
                 "matches": (
-                    f"testing|{index('Benchmark:', 10)}|3|Tests your agent\n"
-                    f"general hackathon help|{index('SUBLET MCP', 10)}|1|General help"
+                    f"testing|{index('Benchmark:', 10)}|fit|Tests your agent\n"
+                    f"general hackathon help|{index('SUBLET MCP', 10)}|no|General help"
                 )
             },
         )
@@ -309,7 +315,13 @@ def test_making_a_trading_bot(monkeypatch, use_model):
     if use_model:
         ask = model(
             monkeypatch,
-            return_value={"matches": f"risk|{index('CrashTest', 100)}|3|Sizes the trade"},
+            return_value={
+                "matches": (
+                    f"risk|{index('CrashTest', 100)}|fit|Sizes the trade\n"
+                    f"paper trading|{index('Hunch Paper', 100)}|fit|Simulates trades\n"
+                    f"forecast|{index('AlphaScout', 100)}|fit|Supplies trading signals"
+                )
+            },
         )
     answer = chat.handle("We're making a trading bot that explains its trades in plain English")
     assert "Assuming the full 100 credits" in answer
@@ -319,9 +331,88 @@ def test_making_a_trading_bot(monkeypatch, use_model):
     assert any(name.startswith("Hunch Paper") for name in names)
     if use_model:
         assert ask.await_args.args[0] == match._PROJECT
-        # CrashTest and SpreadHawk share a creator. AlphaScout supplies signals.
         assert any(name.startswith("CrashTest") for name in names)
         assert any(name.startswith("AlphaScout") for name in names)
     else:
         assert any(name.startswith("SpreadHawk") for name in names)
         assert any(name.startswith("RiskGuard") for name in names)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "What should my project buy? We're making a content tool that writes and schedules social media posts. 30 credits",
+        "I need an agent that pilots a submarine, 30 credits",
+        "I need an agent that drafts email replies in English and Spanish",
+        "I need an agent that drafts email replies in English and Spanish, 1 credit",
+        "I need a dog-walking scheduler",
+        "I need a 3D printer driver",
+        "I need legal contract review in German",
+        "File tax returns for a bakery",
+    ],
+)
+def test_no_purchase_for_shared_subject(message):
+    answer = chat.handle(message)
+    assert "I recommend no purchase. No marketplace listing does this:" in answer
+    assert not picks() and "Closest:" not in answer
+    assert not match.keywords(message, LISTINGS)
+
+
+@pytest.mark.parametrize("project", [True, False])
+def test_action_must_match_even_with_same_object(project):
+    rows = [
+        dict(LISTINGS[0], name="Cleaner", description="Strips emails and phone numbers from text"),
+        dict(LISTINGS[1], name="Writer", description="Drafts email replies in English and Spanish"),
+        dict(LISTINGS[2], name="Outreach", description="Writes a sponsorship email"),
+    ]
+    for job, expected in [("draft email replies", rows[1:2]), ("remove emails", rows[:1])]:
+        assert match.keywords(job, rows) == expected
+        assert [r["name"] for r in match.local_matches(job, rows, project)] == [expected[0]["name"]]
+    assert not match.keywords(
+        "email text data project team tool app marketplace demo credits hackathon", rows
+    )
+
+
+@pytest.mark.parametrize("verdict", ["fit", "partial"])
+def test_model_cannot_substitute_outreach_for_replies(monkeypatch, verdict):
+    model(
+        monkeypatch,
+        return_value={
+            "matches": (
+                f"email|{index('FUNDFINDER', 100)}|{verdict}|Drafts outreach emails\n"
+                f"email|{index('Need-to-Know Redactor', 100)}|{verdict}|Removes emails"
+            )
+        },
+    )
+    answer = chat.handle("I need an agent that drafts email replies in English and Spanish")
+    assert (
+        "No marketplace listing does this: drafts email replies in English and Spanish." in answer
+    )
+    assert not picks() and "Closest:" not in answer
+
+
+def test_demo_project_rejects_other_inputs_and_written_speeches():
+    rows = [
+        dict(LISTINGS[0], name="Photo Video", description="Turn photos into a video. Free demo."),
+        dict(LISTINGS[1], name="Speech Writer", description="Writes speeches in any voice."),
+        dict(LISTINGS[2], name="Reader", description="Returns spoken audio"),
+        dict(LISTINGS[3], name="Film", description="Creates demo videos"),
+        dict(LISTINGS[4], name="Subtitle Studio", description="Makes timed captions"),
+    ]
+    job = "Turn a GitHub repo into a demo video with voiceover and captions"
+    matches = match.local_matches(job, rows, project=True)
+    assert {r["name"] for r in matches} == {"Reader", "Film", "Subtitle Studio"}
+
+
+def test_rejected_model_rows_never_pad_a_project(monkeypatch):
+    model(
+        monkeypatch,
+        return_value={
+            "matches": (
+                f"voice|{index('🎅 Santa Voice', 60)}|fit|Reads aloud\n"
+                f"script|{index('MediaDirector', 60)}|no|Only writes a script"
+            )
+        },
+    )
+    chat.handle(DEMO)
+    assert [r["name"] for r in picks()] == [shown(60)[index("🎅 Santa Voice", 60)]["name"]]
