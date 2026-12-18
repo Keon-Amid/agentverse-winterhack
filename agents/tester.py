@@ -1,25 +1,38 @@
 """Agent tester: tries another agent like a customer would and reports what broke.
 
-Full test:    uv run python -m agents.tester <agent address> --claim "Plans short trips"
-One message:  uv run python -m agents.tester <agent address> "<message>"
+Take chat requests:  uv run python -m agents.tester
+Test one agent:      uv run python -m agents.tester <agent address> --claim "Plans short trips"
+Send one message:    uv run python -m agents.tester <agent address> "<message>"
 """
 
 import argparse
 import asyncio
 import json
 import os
+import socket
 import sys
+from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from pathlib import Path
+from uuid import uuid4
 
 import aiohttp
 from uagents import Agent, Context
+from uagents_core.contrib.protocols.chat import (
+    ChatMessage,
+    EndStreamContent,
+    StartStreamContent,
+    TextContent,
+)
 from uagents_core.identity import parse_identifier
 
+from agents.common import chat_reply
 from agents.customer import REPLY_TIMEOUT_SECONDS, Answer, Customer, describe
+from agents.front_desk import FrontDesk
 from agents.scoring import Report, ScoringError, ask_asi_one, run_test
 
 MAILBOX_WAIT_SECONDS = 600
+PORT = 8002
 
 
 def agent_address(value: str) -> str:
@@ -48,49 +61,99 @@ async def wait_until_reachable(agent: Agent):
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Test another agent like a customer would.")
-    parser.add_argument("address", type=agent_address)
+    parser.add_argument("address", type=agent_address, nargs="?")
     parser.add_argument("message", nargs="?", help="send just this message, with no scoring")
     parser.add_argument("--claim", help="what the agent says it does; runs the full test")
     parser.add_argument("--out", type=Path, help="also save the report as JSON here")
     parser.add_argument("--timeout", type=float, default=REPLY_TIMEOUT_SECONDS)
     args = parser.parse_args()
-    if bool(args.message) == bool(args.claim):
+    if args.address is None:
+        if args.claim:
+            parser.error("--claim needs an agent address")
+    elif bool(args.message) == bool(args.claim):
         parser.error("give either a message or --claim")
     return args
 
 
-def main():
-    args = parse_args()
+def make_tester(on_request=None) -> tuple[Agent, Callable[..., Awaitable[Answer]]]:
+    """The tester agent, plus `ask(address, text)` to send another agent a message."""
     seed = os.environ.get("AGENT_SEED")
     if not seed:
         raise SystemExit("AGENT_SEED is missing. Copy .env.example to .env and fill it in.")
-
-    loop = asyncio.new_event_loop()
+    with socket.socket() as probe:
+        if probe.connect_ex(("127.0.0.1", PORT)) == 0:
+            # Two testers would share one mailbox and take each other's replies.
+            raise SystemExit(
+                f"Port {PORT} is in use. Is the tester already running? Stop it first."
+            )
     agent = Agent(
         name="tester",
         seed=f"{seed}:tester",
-        port=8002,
+        port=PORT,
         mailbox=True,
         description="Your agent's first customer: tries your agent and reports what broke.",
-        loop=loop,
+        # Connecting the mailbox again overwrites the Agentverse profile, so keep the README here.
+        readme_path=str(Path(__file__).with_name("tester_profile.md")),
+        loop=asyncio.new_event_loop(),
     )
-    customer = Customer()
+    customer = Customer(on_request)
     agent.include(customer.protocol, publish_manifest=True)
+
+    async def ask(address: str, text: str, timeout: float = REPLY_TIMEOUT_SECONDS) -> Answer:
+        # A new context is a new conversation, so one slow answer can't count for the next message.
+        return await customer.ask(agent._build_context(), address, text, timeout)
+
+    return agent, ask
+
+
+def serve():
+    """Runs until stopped, testing agents for whoever asks in chat."""
+    replies: set[asyncio.Task] = set()
+
+    async def on_request(ctx: Context, sender: str, text: str):
+        # In the background, because the tested agent's answers arrive through this same inbox.
+        task = asyncio.create_task(reply(ctx, sender, text))
+        replies.add(task)
+        task.add_done_callback(replies.discard)
+
+    async def reply(ctx: Context, sender: str, text: str):
+        answer = await desk.answer((sender, ctx.session), text)
+        if isinstance(answer, str):
+            await ctx.send(sender, chat_reply(answer))
+        elif answer is not None:
+            # Messages sent close together can arrive in any order, so the start and end markers
+            # travel with the text instead of as messages of their own.
+            stream = uuid4()
+            progress = await anext(answer)
+            await ctx.send(sender, ChatMessage([StartStreamContent(stream), TextContent(progress)]))
+            report = "".join([piece async for piece in answer])
+            await ctx.send(sender, ChatMessage([TextContent(report), EndStreamContent(stream)]))
+
+    async def test(address: str, claim: str) -> Report:
+        return await run_test(lambda message: ask(address, message), ask_asi_one, address, claim)
+
+    agent, ask = make_tester(on_request)
+    desk = FrontDesk(test, ask_asi_one, agent.address)
+    agent.run()
+
+
+def run_once(args: argparse.Namespace):
+    """Tests or messages one agent from the terminal, then stops."""
+    agent, ask = make_tester()
     results: list[Answer | Report] = []
     problems: list[str] = []
 
-    async def ask(text: str) -> Answer:
-        # A new context is a new conversation, so one slow answer can't count for the next message.
-        return await customer.ask(agent._build_context(), args.address, text, args.timeout)
+    async def send(text: str) -> Answer:
+        return await ask(args.address, text, args.timeout)
 
     @agent.on_event("startup")
-    async def run_once(_ctx: Context):
+    async def start(_ctx: Context):
         try:
             await wait_until_reachable(agent)
             if args.claim:
-                results.append(await run_test(ask, ask_asi_one, args.address, args.claim))
+                results.append(await run_test(send, ask_asi_one, args.address, args.claim))
             else:
-                results.append(await ask(args.message))
+                results.append(await send(args.message))
         except TimeoutError:
             problems.append("Gave up: the tester's own mailbox was never connected.")
         except ScoringError as error:
@@ -98,6 +161,7 @@ def main():
         finally:
             running.cancel()
 
+    loop = agent._loop
     running = loop.create_task(agent.run_async())
     try:
         loop.run_until_complete(running)
@@ -114,6 +178,14 @@ def main():
         return
     print(f"\nSENT: {args.message}\n{describe(result)}")
     sys.exit(0 if result.text is not None else 1)
+
+
+def main():
+    args = parse_args()
+    if args.address:
+        run_once(args)
+    else:
+        serve()
 
 
 if __name__ == "__main__":

@@ -66,6 +66,12 @@ def test_silence_fails_without_sending_more_or_judging():
     report, sent = score(reply=Answer(True, True, None, 60.0))
     assert not report.passed and len(sent) == 1
     assert [c.passed for c in report.checks] == [False, None, None, None]
+    assert "doesn't answer" in report.fix_first
+
+
+def test_an_agent_that_never_confirms_the_message_is_called_offline():
+    report, _ = score(reply=Answer(True, False, None, 60.0))
+    assert not report.passed and "offline" in report.fix_first
 
 
 def test_a_quote_the_agent_never_said_is_replaced_by_its_real_words():

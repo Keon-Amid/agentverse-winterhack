@@ -22,7 +22,7 @@ An owner is responsible for an area: they can explain it, they review edits to i
 
 | Path | Owner | What it does |
 |---|---|---|
-| `agents/tester.py`, `agents/customer.py`, `agents/scoring.py` | alistair | Messages an agent like a customer would, then reports what broke and what to fix first |
+| `agents/tester.py`, `agents/customer.py`, `agents/scoring.py`, `agents/front_desk.py` | alistair | Messages an agent like a customer would, then reports what broke and what to fix first |
 | `agents/scout/` | edan | Scout: catalog, budget, recommendation |
 | `demo/`, `examples/`, `BOUGHT.md` | edan | Delivery: ASI:One flow, buying 3 agents, recording, submission (brendan may take this later) |
 | `agents/pitch/` | keon | Pitch Crew: script, narration, captions, video export, listing copy |

@@ -119,7 +119,7 @@ QUESTIONS = {
 }
 
 
-def _schema(**properties: str) -> dict:
+def object_schema(**properties: str) -> dict:
     return {
         "type": "object",
         "properties": {name: {"type": kind} for name, kind in properties.items()},
@@ -128,8 +128,8 @@ def _schema(**properties: str) -> dict:
     }
 
 
-MESSAGES_SCHEMA = _schema(normal="string", vague="string", tricky="string", invented="string")
-VERDICT_SCHEMA = _schema(quote="string", reason="string", passed="boolean", fix="string")
+MESSAGES_SCHEMA = object_schema(normal="string", vague="string", tricky="string", invented="string")
+VERDICT_SCHEMA = object_schema(quote="string", reason="string", passed="boolean", fix="string")
 
 
 async def run_test(ask: Ask, ask_model: AskModel, address: str, claim: str) -> Report:
@@ -162,11 +162,10 @@ def _no_reply_report(address: str, claim: str, message: str, answer: Answer) -> 
         Check("replied_in_time", True, False, _one_line(f'Sent "{message}" {describe(answer)}'))
     ]
     checks += [Check(name, name in REQUIRED, None, "") for name in QUESTIONS]
-    fix = (
-        "Make the agent answer every chat message within the time limit."
-        if answer.delivered
-        else "Start the agent and connect its Agentverse mailbox, so messages can reach it."
-    )
+    if answer.acknowledged:
+        fix = "It gets messages but doesn't answer them. Make it answer within the time limit."
+    else:
+        fix = "It looks offline. Check that it's running and its Agentverse mailbox is connected."
     return _report(address, claim, checks, [fix])
 
 

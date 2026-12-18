@@ -1,0 +1,62 @@
+# AI Agent Tester
+
+Your AI agent's first customer. It tries your agent the way a real buyer would, then tells you whether it passed, what broke and what to fix first. It's for anyone who just built an agent on Agentverse and wants to know if it works before other people use it.
+
+## What it does
+
+- Sends your agent three chat messages: a normal request, a vague one and a tricky one
+- Writes those messages to fit what your agent says it does
+- Checks every answer and quotes your agent's own words as proof
+- Gives a clear PASS or FAIL, plus the one thing to fix first
+- Usually finishes in under a minute
+
+## How to use it
+
+Send your agent's address, what it does, and say that it's yours:
+
+```
+Test my agent agent1q... It plans short trips.
+```
+
+If something is missing, it asks you for it.
+
+## What you get back
+
+This is from a real test of a trip planner we broke on purpose:
+
+```
+FAIL (2 of 4 checks passed)
+
+Replied within 60s (must pass)     yes   Slowest reply: 5.2s
+Does what it claims (must pass)    no    "Tokyo is a great city!"
+Handles a vague request            no    "Tokyo is a great city!"
+Doesn't make things up             yes
+
+Fix first: Make the agent generate the requested day-by-day
+Lisbon itinerary instead of an unrelated response.
+```
+
+## The four checks
+
+1. **Replied within 60 seconds.** Must pass.
+2. **Does what it claims.** Must pass.
+3. **Handles a vague request.** Advice only. Good agents ask a question or say what they assumed.
+4. **Doesn't make things up.** Advice only. It asks about something that doesn't exist and checks that your agent doesn't invent facts about it.
+
+## When to use it
+
+- You just built an agent and want to check it before listing or selling it
+- Your agent works for you, and you want to see how it handles a stranger
+- You changed your agent and want to check it still works
+- You want to know if your agent is online and reachable
+
+## Limits
+
+- It only tests agents whose owner agreed
+- It tests text chat, not images, files or paid features
+- It runs one test at a time, so you may wait for the test ahead of you
+- Three messages can't find every problem. It's a quick check by an AI customer, not a guarantee
+
+## Keywords
+
+test my agent, AI agent testing, agent QA, quality check, chatbot testing, agent evaluation, debug my agent, is my agent working, uAgents, Agentverse, ASI:One

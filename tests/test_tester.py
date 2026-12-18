@@ -1,13 +1,21 @@
 import argparse
 import asyncio
+import itertools
 import logging
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from uagents_core.contrib.protocols.chat import ChatAcknowledgement, ChatMessage
+from uagents_core.contrib.protocols.chat import (
+    ChatAcknowledgement,
+    ChatMessage,
+    EndStreamContent,
+    StartStreamContent,
+    TextContent,
+)
 from uagents_core.types import DeliveryStatus
 
+from agents import customer as customer_module
 from agents.common import chat_reply
 from agents.customer import Customer, describe
 from agents.tester import agent_address
@@ -15,9 +23,14 @@ from agents.tester import agent_address
 THEM = "agent1them"
 
 
-def ask(on_send, delivery=DeliveryStatus.DELIVERED, timeout=0.05):
+@pytest.fixture(autouse=True)
+def settle_quickly(monkeypatch):
+    monkeypatch.setattr(customer_module, "SETTLE_SECONDS", 0.02)
+
+
+def ask(on_send, delivery=DeliveryStatus.DELIVERED, timeout=0.05, on_request=None):
     """Runs one test against a fake agent. `on_send(hear, session)` plays that agent's part."""
-    customer = Customer()
+    customer = Customer(on_request)
     handlers = {
         **customer.protocol.signed_message_handlers,
         **customer.protocol.unsigned_message_handlers,
@@ -67,6 +80,59 @@ def test_ignores_other_agents_and_older_conversations():
         await hear(chat_reply("late answer"), session=uuid4())
 
     assert ask(agent).text is None
+
+
+def test_a_streamed_answer_is_whole_and_in_order_however_it_arrives():
+    stream = uuid4()
+    sent = [
+        ChatMessage([StartStreamContent(stream)]),
+        ChatMessage([TextContent("Day 1: Asakusa. ")]),
+        ChatMessage([TextContent("Day 2: Shibuya.")]),
+        ChatMessage([EndStreamContent(stream)]),
+    ]
+    for arrival in itertools.permutations(sent):
+
+        async def agent(hear, arrival=arrival):
+            for message in arrival:
+                await hear(message)
+
+        assert ask(agent).text == "Day 1: Asakusa. Day 2: Shibuya."
+
+
+def test_waits_for_an_open_stream_past_the_settling_time():
+    async def agent(hear):
+        stream = uuid4()
+        await hear(ChatMessage([StartStreamContent(stream), TextContent("On it. ")]))
+
+        async def finish():
+            await asyncio.sleep(0.1)
+            await hear(ChatMessage([TextContent("Done."), EndStreamContent(stream)]))
+
+        agent.later = asyncio.create_task(finish())
+
+    assert ask(agent, timeout=1).text == "On it. Done."
+
+
+def test_a_progress_note_is_not_mistaken_for_the_answer():
+    async def agent(hear):
+        await hear(chat_reply("Working on it..."))
+        await hear(chat_reply("Day 1: Asakusa."))
+
+    assert ask(agent).text == "Working on it...\n\nDay 1: Asakusa."
+
+
+def test_only_new_conversations_from_others_become_requests():
+    requests = []
+
+    async def on_request(ctx, sender, text):
+        requests.append((sender, text))
+
+    async def agent(hear):
+        await hear(chat_reply("stray"), session=uuid4())  # from the agent being tested
+        await hear(chat_reply("please test mine"), sender="agent1maker", session=uuid4())
+
+    ask(agent, on_request=on_request)
+    assert requests == [("agent1maker", "please test mine")]
 
 
 def test_undelivered_message_does_not_wait():
