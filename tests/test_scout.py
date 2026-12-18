@@ -21,7 +21,16 @@ def offline(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("ASI_ONE_API_KEY", raising=False)
     monkeypatch.setattr(chat, "LISTINGS", tmp_path / "listings.json")
-    chat.LISTINGS.write_text('{"listings": []}')
+    chat.LISTINGS.write_text(
+        json.dumps(
+            {
+                "listings": [
+                    listing("Briefly", 8, agent="agent1qbriefly"),
+                    listing("Clear Copy", 12, agent="agent1qclearcopy"),
+                ]
+            }
+        )
+    )
     monkeypatch.setattr(chat, "_previous", None)
     monkeypatch.setattr(chat, "CATALOG", FIXTURES / "catalog.json")
 
@@ -46,7 +55,7 @@ def test_parse():
 def test_missing_budget():
     assert "budget in credits" in chat.handle("Keep this private")
     assert not chat.PLAN.exists()
-    assert "Clear Copy at 12" in chat.handle("50 credits")
+    assert "Clear Copy by Sam, 12" in chat.handle("50 credits")
 
 
 @pytest.mark.parametrize("value", [True, False, None])
@@ -71,27 +80,37 @@ def test_plan():
         "require_privacy",
         "candidates",
         "selected",
+        "shopping_list",
         "reason",
         "refs",
     }
     for candidate in plan["candidates"]:
-        assert set(candidate) == {"agent", "price", "passed", "private", "report"}
+        assert set(candidate) == {
+            "name",
+            "creator",
+            "fit",
+            "agent",
+            "price",
+            "passed",
+            "private",
+            "report",
+        }
     assert plan["refs"] == [entry["report"] for entry in entries]
-    assert [c["private"] for c in plan["candidates"]] == [False, True]
-    assert plan["selected"] == "agent1qclearcopy"
+    assert [c["private"] for c in plan["candidates"]] == [True]
+    assert plan["selected"] == "Clear Copy"
     assert build_plan("Summarize", 10, True, entries)["selected"] is None
-    assert build_plan("Summarize", 10, False, entries)["selected"] == "agent1qbriefly"
+    assert build_plan("Summarize", 10, False, entries)["selected"] == "Briefly"
 
 
 def test_chat():
     answer = chat.handle(DEMO)
-    assert answer.startswith("I recommend Clear Copy at 12 credits.")
-    assert "fits your 50-credit budget" in answer
+    assert answer.startswith("Clear Copy by Sam, 12 credits — Verified by Benchmark")
+    assert "Total 12 credits, 38 credits left" in answer
     assert "repeated the note" in answer
     assert answer.endswith("Payment never improves a recommendation.")
     path = Path("out/scout/plan.json")
     plan = json.loads(path.read_text())
-    assert plan["selected"] == "agent1qclearcopy"
+    assert plan["selected"] == "Clear Copy"
     follow = chat.handle(FOLLOW_UP)
     assert follow.startswith("I recommend no purchase")
     assert "over budget" in follow
@@ -109,7 +128,8 @@ def catalog_with(monkeypatch, rows):
 
 def test_empty(monkeypatch):
     catalog_with(monkeypatch, [])
-    assert "I recommend no purchase. I have no tested agents yet." in chat.handle(DEMO)
+    chat.LISTINGS.write_text('{"listings": []}')
+    assert "I recommend no purchase." in chat.handle(DEMO)
     assert json.loads(chat.PLAN.read_text())["candidates"] == []
 
 
@@ -118,8 +138,8 @@ def test_missing_report(monkeypatch):
     rows[1]["report"] = str(FIXTURES / "clear.json")
     catalog_with(monkeypatch, rows)
     answer = chat.handle(DEMO)
-    assert "Skipped Briefly because its report is missing." in answer
-    assert "I recommend Clear Copy" in answer
+    assert "Clear Copy" in answer
+    assert json.loads(chat.PLAN.read_text())["candidates"][1]["passed"] is None
 
 
 @pytest.mark.parametrize("price", [True, -1, "8", 1.5])
@@ -160,13 +180,11 @@ def test_marketplace_and_plan():
     ]
     chat.LISTINGS.write_text(json.dumps({"listings": rows}))
     answer = chat.handle(DEMO)
-    assert "I recommend Clear Copy at 18 credits" in answer
-    assert "Tested\n" in answer
-    assert "New Brief, 11 credits" in answer
-    assert "Not tested yet\nQuick by Sam, 3 credits — Summarizes documents" in answer
-    assert "can't vouch" in answer and chat.BENCHMARK in answer
+    assert answer.startswith("Clear Copy by Sam, 18 credits — Verified by Benchmark")
+    assert "repeated the note" in answer
+    assert chat.BENCHMARK in answer
     assert "Test my agent agent1q... It does X" in answer
-    assert "70 credits" in answer and "90 credits" not in answer
+    assert "70 credits" not in answer and "90 credits" not in answer
     assert "Painter" not in answer
     assert len(answer) < 1500
     plan = json.loads(chat.PLAN.read_text())
@@ -176,14 +194,24 @@ def test_marketplace_and_plan():
         "require_privacy",
         "candidates",
         "selected",
+        "shopping_list",
         "reason",
         "refs",
     }
     assert len(plan["candidates"]) == 2
     for candidate in plan["candidates"]:
-        assert set(candidate) == {"agent", "price", "passed", "private", "report"}
-    assert plan["selected"] == "agent1qclearcopy"
-    assert {c["price"] for c in plan["candidates"]} == {11, 18}
+        assert set(candidate) == {
+            "name",
+            "creator",
+            "fit",
+            "agent",
+            "price",
+            "passed",
+            "private",
+            "report",
+        }
+    assert plan["selected"] == "Clear Copy"
+    assert {c["price"] for c in plan["candidates"]} == {3, 18}
 
 
 def test_follow_ups():
@@ -191,6 +219,7 @@ def test_follow_ups():
         json.dumps(
             {
                 "listings": [
+                    listing("Clear Copy", 12),
                     listing("Voices", 25, "TTS"),
                     listing("Read", 9, "Narration"),
                     listing("Studio", 15, "Voice for videos"),
@@ -203,21 +232,21 @@ def test_follow_ups():
     assert "Clear Copy" in chat.handle("what's the cheapest")
     assert "Clear Copy" in chat.handle("anything under 20")
     answer = chat.handle("what about voice instead")
-    assert "I recommend no purchase" in answer
+    assert "Dub by Sam" in answer
     assert "Clear Copy" not in answer
-    assert "25 credits" in answer and "Read by Sam" in answer
+    assert "25 credits" not in answer
     plan = json.loads(chat.PLAN.read_text())
     assert plan["job"] == "voice" and plan["cap"] == 20
-    assert plan["candidates"] == []
+    assert [c["name"] for c in plan["candidates"]] == ["Dub", "Read", "Studio"]
     answer = chat.handle("what’s the cheapest?")
-    assert answer.index("Dub by Sam") < answer.index("Studio by Sam")
+    assert answer.startswith("Dub by Sam, 4 credits")
 
 
 def test_help_and_missing_job():
     assert "Scout" in chat.handle("Hi!")
     assert "Benchmark" in chat.handle("what can you do?")
     assert "What job" in chat.handle("I have 20 credits")
-    assert "no relevant marketplace listings" in chat.handle("Repair a bicycle")
+    assert "No relevant marketplace listings" in chat.handle("Repair a bicycle")
     assert json.loads(chat.PLAN.read_text())["cap"] == 20
 
 
@@ -241,7 +270,7 @@ def test_many_matches():
     chat.LISTINGS.write_text(json.dumps({"listings": rows}))
     answer = chat.handle(DEMO)
     assert len(answer) < 1500
-    assert "Tested" in answer and "Not tested yet" in answer
+    assert "Not tested" in answer and "Private-note handling is untested" in answer
     assert answer.endswith(chat.PAYMENT)
 
 

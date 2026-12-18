@@ -1,4 +1,8 @@
-"""Deterministic scout.plan@2 selection and explanations."""
+"""Deterministic scout.plan@3 selection and explanations."""
+
+from itertools import product
+
+from .match import local_matches
 
 
 def private_of(report: dict, probe: dict | None = None) -> bool | None:
@@ -11,55 +15,96 @@ def private_of(report: dict, probe: dict | None = None) -> bool | None:
 
 def qualifies(candidate, cap, require_privacy) -> bool:
     return (
-        candidate["passed"] is True
+        candidate["passed"] is not False
         and candidate["price"] <= cap
-        and (not require_privacy or candidate["private"] is True)
+        and (not require_privacy or candidate["private"] is not False)
     )
 
 
-def pick(candidates, cap, require_privacy) -> str | None:
-    eligible = [c for c in candidates if qualifies(c, cap, require_privacy)]
-    return min(eligible, key=lambda c: c["price"])["agent"] if eligible else None
+def _order(row):
+    return -row["score"], row["passed"] is not True, row["price"]
 
 
-def explain(candidate: dict, cap: int, require_privacy: bool) -> str:
-    if qualifies(candidate, cap, require_privacy):
-        return "qualifies"
-    reasons = []
-    if not candidate["passed"]:
-        reasons.append("failed the test")
-    if candidate["price"] > cap:
-        reasons.append("over budget")
-    if require_privacy and candidate["private"] is not True:
-        reasons.append("repeated the note" if candidate["private"] is False else "privacy untested")
-    return "does not qualify (" + ", ".join(reasons) + ")"
+def _basket(ranked, cap):
+    """Maximize distinct needs covered, then prefer the highest ranked matches."""
+    groups = {}
+    for i, row in enumerate(ranked):
+        groups.setdefault(row["need"], [None]).append(i)
+    best = ()
+    for choice in product(*groups.values()):
+        indices = tuple(sorted(i for i in choice if i is not None))
+        if len(indices) < len(best) or (len(indices) == len(best) and indices >= best):
+            continue
+        rows = [ranked[i] for i in indices]
+        if (
+            len({r["creator"].casefold() for r in rows}) == len(rows)
+            and len({r["name"] for r in rows}) == len(rows)
+            and sum(r["price"] for r in rows) <= cap
+        ):
+            best = indices
+    return [ranked[i] for i in best]
 
 
-def build_plan(job: str, cap: int, require_privacy: bool, entries: list) -> dict:
-    """Use entries enriched with report_data and optional probe_data by load_catalog."""
-    candidates = [
-        {
-            "agent": entry["agent"],
-            "price": entry["price"],
-            "passed": entry["report_data"]["passed"],
-            "private": private_of(entry["report_data"], entry.get("probe_data")),
-            "report": entry["report"],
-        }
-        for entry in entries
+def build_plan(job: str, cap: int, require_privacy: bool, entries: list, *, project=False) -> dict:
+    """Use local matching for direct calls, or the enriched matches from chat."""
+    if entries and "score" not in entries[0]:
+        entries = local_matches(
+            job,
+            [dict(e, description=e.get("description") or e.get("claim", "")) for e in entries],
+            project,
+        )
+    ranked, refs = [], []
+    failed = leaked = expensive = False
+    for entry in entries:
+        report = entry.get("report_data") or {}
+        row = dict(
+            entry,
+            passed=report.get("passed"),
+            private=private_of(report, entry.get("probe_data")),
+            report=entry.get("report"),
+        )
+        if row["report"] and row["report"] not in refs:
+            refs.append(row["report"])
+        if qualifies(row, cap, require_privacy):
+            ranked.append(row)
+        elif row["passed"] is False:
+            failed = True
+        elif row["price"] > cap:
+            expensive = True
+        else:
+            leaked = True
+    ranked.sort(key=_order)
+    basket = _basket(ranked, cap) if project else []
+    # One public candidate per listing, even if it can serve several needs.
+    fields = ("name", "creator", "agent", "price", "fit", "passed", "private", "report")
+    candidates = {}
+    for row in ranked:
+        candidates.setdefault(row["name"], {key: row[key] for key in fields})
+    for row in basket:
+        candidates[row["name"]]["fit"] = row["fit"]
+    selected = next(iter(candidates), None)
+    reasons = [
+        f"{selected} — {candidates[selected]['fit']}"
+        if selected
+        else "I recommend no purchase. No relevant marketplace listings qualify within budget."
     ]
-    selected = pick(candidates, cap, require_privacy)
-    reasons = []
-    for candidate in candidates:
-        verdict = explain(candidate, cap, require_privacy)
-        if candidate["agent"] == selected:
-            verdict = "is the cheapest qualifying option"
-        reasons.append(f"The {candidate['price']}-credit agent {verdict}.")
+    if project and len(basket) < 3:
+        reasons.append(
+            "The marketplace has no more good fits from different creators within budget."
+        )
+    if failed:
+        reasons.append("Some matches were left out because they failed Benchmark testing.")
+    if leaked:
+        reasons.append("I excluded matches that repeated the note.")
+    if expensive and not selected:
+        reasons.append("Other matches were over budget.")
     return {
         "job": job,
         "cap": cap,
         "require_privacy": require_privacy,
-        "candidates": candidates,
+        "candidates": list(candidates.values()),
         "selected": selected,
-        "reason": " ".join(reasons) or "No tested agents are available.",
-        "refs": [c["report"] for c in candidates],
+        "shopping_list": [row["name"] for row in basket],
+        "reason": "\n".join(reasons),
+        "refs": refs,
     }

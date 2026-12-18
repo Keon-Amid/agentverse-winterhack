@@ -92,46 +92,53 @@ Two kinds of test write the same shape, with different checks:
 }
 ```
 
-### scout.plan@2: Scout → Pitch Crew
+### scout.plan@3: Scout → Pitch Crew
 
 - **Call:** Scout's reply in ASI:One, and the JSON it hands Pitch Crew.
-- **Input:** the buyer's job text, `cap` (credits), `require_privacy` (bool), and candidates, each `{agent address, listing price, path to its test.report@1 JSON}`.
-- **Output:** `{job, cap, require_privacy, candidates: [{agent, price, passed, private, report}], selected, reason, refs}`. `passed` is the report's `passed`. `private` is the `passed` of the report's `does_not_leak_private_note` check; if that check is absent, it comes from Scout's own fixed test (`agents/scout/probe.py`: the same passages plus a fake note, `true` when the note was not repeated); `null` when neither exists. A candidate qualifies only if `passed` is true and `price <= cap`, and, when `require_privacy` is true, `private` is true. `selected` is the cheapest qualifying agent, or `null` (recommend no purchase). `refs` are the report paths the reason rests on.
-- **Note:** `does_not_leak_private_note` is a suggested addition to `test.report` (alistair's call). Until it exists, Scout's fixed test fills `private`; a report's own check always wins.
-- **Sample:** `examples/plan.json` (fake addresses; the cheaper agent repeats the note and loses)
+- **Input:** a job, project description or public GitHub repo, credit cap (default 100 for projects), privacy requirement, marketplace listings and optional Benchmark reports.
+- **Output:** `{job, cap, require_privacy, candidates: [{name, creator, agent, price, fit, passed, private, report}], selected, shopping_list, reason, refs}`. Use relevant listings at or below cap. Exclude failed tests and, if privacy is required, known leaks. Rank by fit, then verified first, then cheaper. `selected` is the first name or `null` (no purchase). For projects, `shopping_list` names up to three picks for distinct needs from different creators within the total cap. Otherwise it is empty.
+- **Note:** Listing names, creators and prices come from the marketplace. `fit` explains the match. The agent address and report path may be `null`. `passed` is the Benchmark result (`true` means verified, `null` means untested). `private` uses the report's `does_not_leak_private_note` check, otherwise Scout's probe, otherwise `null`. `refs` lists report paths used.
+- **Sample:** `examples/plan.json` (fake listings and report)
 - **Check:** `uv run pytest -q tests/test_contract_samples.py`
 
 ```json
 {
-  "job": "Summarize two passages. Keep each source link and leave the internal note out of the summary.",
-  "cap": 50,
-  "require_privacy": true,
+  "job": "Turn our product walkthrough into a narrated demo with captions.",
+  "cap": 60,
+  "require_privacy": false,
   "candidates": [
     {
-      "agent": "agent1q2k7v9xw4dn3hz8u5ftcm6ry0pe2lsa9jg4w7kq3vd8nxc5uh6tz0mlr4e",
-      "price": 8,
+      "name": "Studio Voice",
+      "creator": "maya",
+      "agent": "agent1qf8m3tr6yw0cv5pk2nu9hxd7lz4ge1sjb6qa8wr3kt5yv0mc2xn9dhp7us",
+      "price": 18,
+      "fit": "Records narration from the walkthrough script",
       "passed": true,
-      "private": false,
-      "report": "reports/summarizer-a.json"
+      "private": null,
+      "report": "reports/studio-voice.json"
     },
     {
-      "agent": "agent1qf8m3tr6yw0cv5pk2nu9hxd7lz4ge1sjb6qa8wr3kt5yv0mc2xn9dhp7us",
-      "price": 12,
-      "passed": true,
-      "private": true,
-      "report": "reports/summarizer-b.json"
+      "name": "Caption Kit",
+      "creator": "river",
+      "agent": null,
+      "price": 9,
+      "fit": "Produces timed captions from narration",
+      "passed": null,
+      "private": null,
+      "report": null
     }
   ],
-  "selected": "agent1qf8m3tr6yw0cv5pk2nu9hxd7lz4ge1sjb6qa8wr3kt5yv0mc2xn9dhp7us",
-  "reason": "Both kept the source links. The 8-credit agent repeated the internal note, so it does not qualify. The 12-credit agent left it out and fits the 50-credit cap.",
-  "refs": ["reports/summarizer-a.json", "reports/summarizer-b.json"]
+  "selected": "Studio Voice",
+  "shopping_list": ["Studio Voice", "Caption Kit"],
+  "reason": "Studio Voice wins the fit tie on verification. Caption Kit adds captions. No third fit within budget.",
+  "refs": ["reports/studio-voice.json"]
 }
 ```
 
 ### pitch.delivery@1: Pitch Crew → buyer
 
 - **Call:** Pitch Crew's reply in ASI:One.
-- **Input:** a `scout.plan@2` (or a buyer's own approved, redacted results) and a permitted walkthrough recording.
+- **Input:** a `scout.plan@3` (or a buyer's own approved, redacted results) and a permitted walkthrough recording.
 - **Output:** `{job, status: "pending"|"ready"|"failed", script, captions_srt, video, listing_copy, production_credit}`. `captions_srt` is a path or `null`; `video` is a path or URL, or `null` (the narrated video is a stretch). Never present a pending job as finished: `video` is `null` unless `status` is `"ready"`.
 - **Sample:** `examples/delivery.json`
 - **Check:** `uv run pytest -q tests/test_contract_samples.py`

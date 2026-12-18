@@ -45,7 +45,7 @@ def _evidence(path: Path, agent: str, *, probe=False) -> dict:
 
 
 def load_catalog(path: str | Path = CATALOG) -> tuple[list[dict], list[str]]:
-    """Return tested entries and notices for missing files."""
+    """Keep independent probe evidence even when a Benchmark report is missing."""
     path = Path(path)
     rows = _read(path)
     if not isinstance(rows, list):
@@ -65,9 +65,10 @@ def load_catalog(path: str | Path = CATALOG) -> tuple[list[dict], list[str]]:
         try:
             row["report_data"] = _evidence(report_path, agent)
         except FileNotFoundError:
-            notices.append(f"Skipped {row['name']} because its report is missing.")
-            continue
-        row["report"] = os.path.relpath(report_path)
+            notices.append(f"{row['name']} has no report available.")
+            row["report_data"] = row["report"] = None
+        else:
+            row["report"] = os.path.relpath(report_path)
         row["probe_data"] = None
         if "probe" in row:
             _validate(row, where, probe=str)

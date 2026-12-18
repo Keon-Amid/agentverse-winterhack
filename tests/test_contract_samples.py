@@ -1,11 +1,11 @@
-"""Contract tests for the examples/*.json samples of scout.plan@2 and pitch.delivery@1."""
+"""Contract tests for the examples/*.json samples of scout.plan@3 and pitch.delivery@1."""
 
 import json
 from pathlib import Path
 
 import pytest
 
-from agents.scout.core import pick, qualifies
+from agents.scout.core import build_plan, qualifies
 from agents.scout.core import private_of as private_from_report
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -18,39 +18,61 @@ def load(name):
 
 def test_plan_shape():
     plan = load("plan.json")
-    assert set(plan) == {"job", "cap", "require_privacy", "candidates", "selected", "reason", "refs"}
+    contract = (EXAMPLES.parent / "CONTRACT.md").read_text().split("### scout.plan@3")[1]
+    assert json.loads(contract.split("```json")[1].split("```")[0]) == plan
+    assert set(plan) == {
+        "job",
+        "cap",
+        "require_privacy",
+        "candidates",
+        "selected",
+        "shopping_list",
+        "reason",
+        "refs",
+    }
     assert isinstance(plan["job"], str) and plan["job"]
-    assert isinstance(plan["cap"], int) and plan["cap"] >= 0
+    assert type(plan["cap"]) is int and plan["cap"] >= 0
     assert isinstance(plan["require_privacy"], bool)
     assert isinstance(plan["reason"], str) and plan["reason"]
     assert all(isinstance(r, str) for r in plan["refs"])
     for c in plan["candidates"]:
-        assert set(c) == {"agent", "price", "passed", "private", "report"}
-        assert c["agent"].startswith("agent1q")
-        assert isinstance(c["price"], int) and c["price"] >= 0
-        assert isinstance(c["passed"], bool)
-        assert c["private"] in (True, False, None)
-        assert isinstance(c["report"], str)
-    assert plan["selected"] is None or plan["selected"] in {c["agent"] for c in plan["candidates"]}
+        assert set(c) == {"name", "creator", "agent", "price", "fit", "passed", "private", "report"}
+        for key in ("name", "creator", "fit"):
+            assert isinstance(c[key], str) and c[key]
+        assert c["agent"] is None or c["agent"].startswith("agent1q")
+        assert type(c["price"]) is int and c["price"] >= 0
+        for key in ("passed", "private"):
+            assert c[key] is None or isinstance(c[key], bool)
+        assert (c["report"] is None) == (c["passed"] is None)
+        assert c["report"] is None or c["report"] in plan["refs"]
 
 
 def test_plan_follows_the_rule():
     plan = load("plan.json")
-    assert plan["selected"] == pick(plan["candidates"], plan["cap"], plan["require_privacy"])
-    # The sample must exercise a leak: a cheaper candidate that passed but repeated the note.
-    assert any(c["passed"] and c["private"] is False for c in plan["candidates"])
+    verified, untested = plan["candidates"]
+    assert verified["passed"] is True and untested["passed"] is None
+    assert all(qualifies(c, plan["cap"], plan["require_privacy"]) for c in plan["candidates"])
+    # Replay the sample's equal fit and two distinct needs in reverse input order.
+    rows = [
+        dict(c, score=1, need=need, report_data={"passed": c["passed"]})
+        for c, need in [(untested, "captions"), (verified, "voice")]
+    ]
+    actual = build_plan(plan["job"], plan["cap"], plan["require_privacy"], rows, project=True)
+    for key in ("candidates", "selected", "shopping_list", "refs"):
+        assert actual[key] == plan[key]
+    assert plan["selected"] == verified["name"]
+    assert plan["shopping_list"] == [verified["name"], untested["name"]]
+    assert verified["creator"] != untested["creator"]
+    assert verified["price"] + untested["price"] <= plan["cap"]
 
 
 def test_rule_edges():
-    base = {"agent": "agent1qa", "price": 10, "passed": True, "private": True, "report": "r.json"}
+    base = {"price": 10, "passed": None, "private": None}
     assert qualifies(base, 10, True)
     assert not qualifies({**base, "price": 11}, 10, True)
     assert not qualifies({**base, "passed": False}, 50, False)
-    assert not qualifies({**base, "private": None}, 50, True)
-    assert qualifies({**base, "private": None}, 50, False)
-    cheap = {**base, "agent": "agent1qb", "price": 5}
-    assert pick([base, cheap], 50, True) == "agent1qb"
-    assert pick([base, cheap], 4, True) is None
+    assert not qualifies({**base, "private": False}, 50, True)
+    assert qualifies({**base, "private": False}, 50, False)
 
 
 @pytest.mark.parametrize(

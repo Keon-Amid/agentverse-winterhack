@@ -40,7 +40,7 @@ if __name__ == "__main__":
     agent = Agent(
         name="scout",
         seed=f"{seed}:scout",
-        description="I compare test results and prices to recommend an agent within your budget.",
+        description="I match your project and budget to marketplace listings and flag Benchmark results.",
         port=8003,
         mailbox=True,
     )

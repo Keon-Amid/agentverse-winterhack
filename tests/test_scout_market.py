@@ -83,14 +83,15 @@ def test_model_failure(monkeypatch, error):
     monkeypatch.setenv("ASI_ONE_API_KEY", "offline")
     ask = AsyncMock(side_effect=error)
     monkeypatch.setattr(match, "ask_asi_one", ask)
-    assert asyncio.run(match.rank("voice", ROWS)) == [ROWS[1]]
+    assert asyncio.run(match.rank("voice", ROWS)) == match.local_matches("voice", ROWS)
     ask.assert_awaited_once()
 
 
-def test_model_names_only(monkeypatch):
+def test_model_uses_local_prices_and_validates_indices(monkeypatch):
     monkeypatch.setenv("ASI_ONE_API_KEY", "offline")
-    ask = AsyncMock(return_value={"names": "3\n2\n3", "price": 0})
+    ask = AsyncMock(return_value={"matches": "visuals|3|3|Draws pictures", "price": 0})
     monkeypatch.setattr(match, "ask_asi_one", ask)
-    assert asyncio.run(match.rank("visuals", ROWS)) == [ROWS[3], ROWS[2]]
-    ask.return_value = {"names": "imaginary"}
-    assert asyncio.run(match.rank("voice", ROWS)) == [ROWS[1]]
+    result = asyncio.run(match.rank("visuals", ROWS))
+    assert result == [dict(ROWS[3], need="visuals", score=3, fit="Draws pictures")]
+    ask.return_value = {"matches": "voice|-1|3|Fake service"}
+    assert asyncio.run(match.rank("voice", ROWS)) == match.local_matches("voice", ROWS)

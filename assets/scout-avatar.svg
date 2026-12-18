@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="g" cx="0.5" cy="0.5" r="0.6">
+      <stop offset="0" stop-color="#1c2030"/>
+      <stop offset="1" stop-color="#0e1016"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#g)"/>
+  <!-- compass ring -->
+  <circle cx="256" cy="256" r="172" fill="none" stroke="#5b3df5" stroke-width="30"/>
+  <!-- needle pointing north-east: bright half and purple half -->
+  <g transform="rotate(45 256 256)">
+    <path d="M256 96 L312 256 L200 256 Z" fill="#f4f6fa"/>
+    <path d="M256 416 L312 256 L200 256 Z" fill="#8f7bff"/>
+  </g>
+  <circle cx="256" cy="256" r="20" fill="#10131a"/>
+  <!-- verified dot -->
+  <circle cx="378" cy="134" r="34" fill="#0e1016"/>
+  <circle cx="378" cy="134" r="22" fill="#3ddc84"/>
+</svg>
