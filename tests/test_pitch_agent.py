@@ -1,9 +1,12 @@
 import asyncio
+import shutil
+import subprocess
 
+import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
-from agents.pitch import agent
-from agents.pitch.agent import Desk
+from agents.pitch import agent, share, studio
+from agents.pitch.agent import Desk, Later
 from agents.pitch.maker import MAX_SCENES, write_scenes
 from agents.pitch.media import MediaError
 from agents.pitch.studio import make_app, save_draft
@@ -218,3 +221,114 @@ def test_says_so_when_it_cannot_read_the_repo():
     desk = Desk(writer, no_model, read_repo=read)
     assert talk(desk, "Here it is: https://github.com/acme/private-thing") == [agent.NO_README]
     assert writer.asked == []
+
+
+async def fake_film(chat, scenes):
+    return "https://v.example/v/0123456789ab"
+
+
+def test_films_once_per_chat_and_sends_the_link():
+    async def run():
+        desk = Desk(Writer(), no_model, film=fake_film)
+        draft = await desk.answer("buyer", PROJECT)
+        assert "Say **film it**" in draft
+        filming = await desk.answer("buyer", "Film it!")
+        assert isinstance(filming, Later) and "Filming your 2 scenes now" in filming.now
+        assert await desk.answer("buyer", CHANGE) == agent.STILL_FILMING
+        ready = await filming.later
+        assert "https://v.example/v/0123456789ab" in ready and "no voice yet" in ready
+        again = await desk.answer("buyer", "film it")
+        assert again == agent.ONE_EACH.format(link="https://v.example/v/0123456789ab")
+        await desk.answer("buyer", "new")
+        assert "Say **film it**" not in await desk.answer("buyer", PROJECT)
+        assert await desk.answer("buyer", "film it") == again
+
+    asyncio.run(run())
+
+
+def test_filming_needs_scenes_and_a_public_place_to_watch():
+    assert talk(Desk(Writer(), no_model, film=fake_film), "film it") == [agent.NO_DRAFT]
+    draft, reply = talk(Desk(Writer(), no_model), PROJECT, "film it")
+    assert reply == agent.NOT_OPEN and "film it" not in draft
+
+
+def test_a_failed_film_can_be_tried_again_and_the_total_is_capped(monkeypatch):
+    monkeypatch.setattr(agent, "MAX_FILMS", 1)
+    fail = [True]
+
+    async def film(chat, scenes):
+        if fail:
+            fail.pop()
+            raise MediaError("Runware took too long to film a scene. Try again.")
+        return "https://v.example/v/0123456789ab"
+
+    async def run():
+        desk = Desk(Writer(), no_model, film=film)
+        await desk.answer("a", PROJECT)
+        failed = await (await desk.answer("a", "film it")).later
+        assert "didn't finish" in failed and "Runware took too long" in failed
+        assert "is ready" in await (await desk.answer("a", "film it")).later
+        await desk.answer("b", PROJECT)
+        assert await desk.answer("b", "film it") == agent.SOLD_OUT
+
+    asyncio.run(run())
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg isn't installed")
+def test_film_it_ends_on_a_page_anyone_can_watch(tmp_path):
+    async def model(instructions, data, schema):
+        blank = {f"{part}_{n}": "" for n in range(1, MAX_SCENES + 1) for part in ("say", "picture")}
+        return {
+            **blank,
+            "note": "Here's a first cut.",
+            "say_1": "Buying an agent is a gamble.",
+            "picture_1": "A hand hovering over a buy button, soft light.",
+            "say_2": "Scout tests it before you pay.",
+            "picture_2": "A magnifying glass over a small robot.",
+        }
+
+    made = tmp_path / "one-second.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=320x176:r=30:d=1",
+         "-pix_fmt", "yuv420p", str(made)],
+        check=True, stdin=subprocess.DEVNULL,
+    )  # fmt: skip
+    clip = made.read_bytes()
+
+    class Camera:
+        """Stands in for Runware: a picture is a few bytes, a clip is a real one-second video."""
+
+        filmed = 0
+
+        async def still(self, prompt, out):
+            out.write_bytes(b"jpg")
+            return 0.001
+
+        async def film(self, prompt, still, seconds, out):
+            Camera.filmed += 1
+            out.write_bytes(clip)
+            return 0.09
+
+    async def run():
+        async with (
+            TestServer(studio.make_app(tmp_path, model, Camera())) as studio_server,
+            TestClient(TestServer(share.make_app(tmp_path))) as public,
+        ):
+            film = agent.studio_film(
+                "https://v.example/",
+                lambda chat, scenes: studio.save_draft(chat, scenes, tmp_path),
+                str(studio_server.make_url("")).rstrip("/"),
+            )
+            desk = Desk(write_scenes, model, film=film)
+            await desk.answer("buyer", PROJECT)
+            ready = await (await desk.answer("buyer", "film it")).later
+            link = ready.split("is ready:** ")[1].split()[0]
+            assert link.startswith("https://v.example/v/")
+            path = link.removeprefix("https://v.example")
+            page = await public.get(path)
+            video = await public.get(f"{path}/video.mp4")
+            return await page.text(), video.status, (await video.read())[4:8]
+
+    page, status, kind = asyncio.run(run())
+    assert "Buying an agent is a gamble." in page and "No voice yet" in page
+    assert status == 200 and kind == b"ftyp" and Camera.filmed == 2

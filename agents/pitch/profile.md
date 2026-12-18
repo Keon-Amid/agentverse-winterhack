@@ -26,6 +26,7 @@ Make it shorter and open with the problem.
 
 When you like it:
 
+- `film it` films the scenes with AI footage and sends you a link to watch and download it (one video per chat, no voice)
 - `captions` gives you the caption file
 - `listing` gives you marketplace listing text
 - `new` starts a fresh video
@@ -34,6 +35,7 @@ When you like it:
 
 - One video can be changed 12 times. After that, say `new`.
 - Writing and changing scenes is quick. Nothing is drawn or filmed until you ask for it.
+- Filming takes a few minutes. The footage illustrates your idea; it can't show your real product.
 - Part of a three-agent team: **Benchmark** tests whether an agent does what it claims, and **Scout** helps buyers pick one.
 
 ![tag:innovationlab](https://img.shields.io/badge/innovationlab-3D8BD3)

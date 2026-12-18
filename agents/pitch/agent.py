@@ -13,8 +13,11 @@ import re
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+
+import aiohttp
 
 from agents.pitch.maker import script_for
 from agents.pitch.media import MediaError
@@ -23,7 +26,9 @@ from agents.scoring import AskModel, ScoringError, object_schema
 
 logger = logging.getLogger(__name__)
 
-PORT = 8004
+PORT = 8005  # 8004 is the Director agent's
+STUDIO_API = "http://127.0.0.1:8010"
+FILM_TIMEOUT = 900  # Runware films the scenes one request each; several minutes is normal
 MEMORY = Path("out/pitch/chats.json")
 PROFILE = Path(__file__).with_name("profile.md")
 DESCRIPTION = "Describe what you built and get a demo video you can keep changing until it's right."
@@ -32,6 +37,7 @@ MIN_WORDS = 6  # shorter than this isn't enough to write a video from
 MAX_CHANGES = 12  # per video, so two agents can't keep each other rewriting forever
 MAX_PER_HOUR = 80  # across everyone, to stay inside our ASI:One allowance
 MAX_MESSAGE = 4000
+MAX_FILMS = 20  # in total. Filming is the only thing here that costs real money.
 
 HELP = (
     "I'm Pitch Crew. Tell me what you built and I'll turn it into a short demo video.\n\n"
@@ -41,8 +47,9 @@ HELP = (
     "marketplace that passed a real test. It's for teams buying agents today.\n\n"
     "**2. Change it.** I reply with the video as scenes: what's said and what's on screen. "
     'Tell me what to change, like "make it shorter" or "open with the problem".\n\n'
-    "**3. Finish it.** Say **captions** for the caption file, or **listing** for marketplace "
-    "listing text. I only use facts you give me, so nothing in your video is made up."
+    "**3. Finish it.** Say **film it** and I film the scenes and send you a link. Say "
+    "**captions** for the caption file, or **listing** for marketplace listing text.\n\n"
+    "I only use facts you give me, so nothing in your video is made up."
 )
 FRESH = "Fresh start. Tell me what you built and who it's for."
 WORKING = "I'm still on your last change. It's coming next."
@@ -55,6 +62,21 @@ NO_README = (
     "I couldn't read that repo. It needs to be public and have a README. "
     "You can also just tell me what you built and who it's for."
 )
+FILMING = (
+    "Filming your {scenes} now. This takes a few minutes, and I'll send the link here when it's "
+    "done. You don't need to stay on this page."
+)
+STILL_FILMING = "I'm still filming your video. I'll send the link here as soon as it's done."
+READY = (
+    "**Your video is ready:** {link}\n\n"
+    "It has no voice yet. Captions show on that page, and you can download the video and the "
+    "caption file there. The footage is AI-generated, so it illustrates your idea and doesn't "
+    "show your real product."
+)
+ONE_EACH = "I film one video per chat, and yours is here: {link}"
+NOT_OPEN = "Filming isn't open right now. Your scenes, **captions** and **listing** still work."
+SOLD_OUT = "I've filmed every video I can today. Your scenes, captions and listing still work."
+DIDNT_FILM = "The filming didn't finish, and you weren't charged a video. {problem}"
 SORRY = "Sorry, that didn't work. Please try again."
 
 GREETING = re.compile(
@@ -66,6 +88,9 @@ THANKS = re.compile(
 START_OVER = re.compile(r"(new|start over|restart|reset|new video)", re.IGNORECASE)
 CAPTIONS = re.compile(r"(captions?|subtitles?|srt)", re.IGNORECASE)
 REPO = re.compile(r"(?:https?://)?(?:www\.)?github\.com/([\w-]+)/([\w.-]+)", re.IGNORECASE)
+FILM = re.compile(
+    r"(film|film it|film the video|make the video|make it|render it|shoot it)", re.IGNORECASE
+)
 LISTING = re.compile(r"(listing|write my listing|marketplace listing)", re.IGNORECASE)
 
 WRITE_LISTING = """You write listings for a marketplace where people sell AI agents and tools. \
@@ -83,6 +108,18 @@ LISTING_SCHEMA = object_schema(name="string", description="string", test_prompt=
 WriteScenes = Callable[[list[dict], list[dict], AskModel], Awaitable[tuple[list[dict], str]]]
 # The README of a public GitHub repo, or None if it can't be read.
 ReadRepo = Callable[[str], Awaitable[str | None]]
+# Films the scenes and returns the public page to watch the video on. Costs money.
+Film = Callable[[list[dict], list[dict]], Awaitable[str]]
+
+
+@dataclass
+class Later:
+    """Two replies: one to send now, and one that takes minutes to be ready."""
+
+    now: str
+    later: Awaitable[str]
+
+
 # Saves the scenes for the studio's page and returns that page's local address.
 SaveDraft = Callable[[list[dict], list[dict]], str]
 
@@ -99,6 +136,7 @@ class Desk:
         memory: Path | None = None,
         clock: Callable[[], float] = time.monotonic,
         read_repo: ReadRepo | None = None,
+        film: Film | None = None,
     ):
         self._write_scenes = write_scenes
         self._ask_model = ask_model
@@ -107,11 +145,12 @@ class Desk:
         self._memory = memory
         self._clock = clock
         self._read_repo = read_repo
+        self._film = film
         self._chats: dict[str, dict] = _remembered(memory)
         self._busy: set[str] = set()
         self._recent: deque[float] = deque()
 
-    async def answer(self, chat: str, text: str) -> str | None:
+    async def answer(self, chat: str, text: str) -> str | Later | None:
         if chat in self._busy:
             return WORKING
         self._busy.add(chat)
@@ -124,11 +163,16 @@ class Desk:
         finally:
             self._busy.discard(chat)
 
-    async def _answer(self, chat: str, text: str) -> str | None:
+    async def _answer(self, chat: str, text: str) -> str | Later | None:
         state = self._chats.setdefault(chat, _fresh())
         word = text.strip(" .!?*").lower()
+        if state.get("filming"):
+            return STILL_FILMING
+        if FILM.fullmatch(word):
+            return self._start_filming(state)
         if START_OVER.fullmatch(word):
-            self._chats[chat] = _fresh()
+            # The filmed video stays: one per chat, however many times they start over.
+            self._chats[chat] = {**_fresh(), "film": state["film"]}
             self._remember()
             return FRESH
         if CAPTIONS.fullmatch(word):
@@ -169,7 +213,32 @@ class Desk:
         self._remember()
         if repo:
             note = f"I read the README of github.com/{name}. {note}"
-        return storyboard(scenes, note, state["changes"], self._page(state))
+        can_film = bool(self._film) and not state["film"]
+        return storyboard(scenes, note, state["changes"], self._page(state), can_film)
+
+    def _start_filming(self, state: dict) -> str | Later:
+        if state["film"]:
+            return ONE_EACH.format(link=state["film"])
+        if not state["scenes"]:
+            return NO_DRAFT
+        if not self._film:
+            return NOT_OPEN
+        if sum(bool(s["film"] or s.get("filming")) for s in self._chats.values()) >= MAX_FILMS:
+            return SOLD_OUT
+        state["filming"] = True
+        count = len(state["scenes"])
+        scenes = f"{count} scene{'s' if count != 1 else ''}"
+        return Later(FILMING.format(scenes=scenes), self._finish_filming(state))
+
+    async def _finish_filming(self, state: dict) -> str:
+        try:
+            state["film"] = await self._film(state["chat"], state["scenes"])
+        except MediaError as error:
+            return DIDNT_FILM.format(problem=error)
+        finally:
+            state["filming"] = False
+        self._remember()
+        return READY.format(link=state["film"])
 
     def _page(self, state: dict) -> str:
         """The studio page for these scenes, if customers can reach the studio."""
@@ -213,11 +282,13 @@ class Desk:
     def _remember(self) -> None:
         if self._memory:
             self._memory.parent.mkdir(parents=True, exist_ok=True)
-            self._memory.write_text(json.dumps(self._chats, indent=1))
+            keep = ("chat", "scenes", "changes", "film")
+            saved = {chat: {k: s[k] for k in keep} for chat, s in self._chats.items()}
+            self._memory.write_text(json.dumps(saved, indent=1))
 
 
 def _fresh() -> dict:
-    return {"chat": [], "scenes": [], "changes": 0, "quiet": False}
+    return {"chat": [], "scenes": [], "changes": 0, "quiet": False, "film": "", "filming": False}
 
 
 def _remembered(memory: Path | None) -> dict[str, dict]:
@@ -225,7 +296,13 @@ def _remembered(memory: Path | None) -> dict[str, dict]:
     try:
         saved = json.loads(memory.read_text()) if memory else {}
         return {
-            chat: {**_fresh(), "chat": s["chat"], "scenes": s["scenes"], "changes": s["changes"]}
+            chat: {
+                **_fresh(),
+                "chat": s["chat"],
+                "scenes": s["scenes"],
+                "changes": s["changes"],
+                "film": s.get("film", ""),
+            }
             for chat, s in saved.items()
         }
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -236,7 +313,9 @@ def clock_time(seconds: int) -> str:
     return f"{seconds // 60}:{seconds % 60:02d}"
 
 
-def storyboard(scenes: list[dict], note: str, version: int, page: str = "") -> str:
+def storyboard(
+    scenes: list[dict], note: str, version: int, page: str = "", can_film: bool = False
+) -> str:
     """The video as a chat message. `page` is where to see it drawn, if customers can open it."""
     total = sum(scene["seconds"] for scene in scenes)
     count = f"{len(scenes)} scene{'s' if len(scenes) != 1 else ''}"
@@ -252,6 +331,8 @@ def storyboard(scenes: list[dict], note: str, version: int, page: str = "") -> s
     parts.append('Tell me what to change, like "make it shorter" or "open with the problem".')
     if page:
         parts.append(f"**See it drawn, film it and record your voice:** {page}")
+    if can_film:
+        parts.append("Happy with it? Say **film it** and I'll film it and send you the link.")
     parts.append("Say **captions** for the caption file or **listing** for your listing text.")
     return "\n\n".join(parts)
 
@@ -268,6 +349,35 @@ def _captions(scenes: list[dict]) -> str:
         "Most video players and editors can load it.\n\n"
         f"```\n{to_srt(words)}```"
     )
+
+
+def studio_film(
+    video_url: str, save_draft: SaveDraft, studio: str = STUDIO_API, timeout: float = FILM_TIMEOUT
+) -> Film:
+    """Films through the studio, which draws, films and joins the scenes. `video_url` is the
+    public address of the watch pages (agents/pitch/share.py).
+
+    Never retried: clips that finished are kept, but one in progress could be paid for twice.
+    """
+
+    async def film(chat: list[dict], scenes: list[dict]) -> str:
+        draft = save_draft(chat, scenes).rsplit("#", 1)[-1]
+        try:
+            async with (
+                aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session,
+                session.post(f"{studio}/api/drafts/{draft}/film") as response,
+            ):
+                if response.status == 200:
+                    return f"{video_url.rstrip('/')}/v/{(await response.json())['film']}"
+                problem = " ".join((await response.text()).split())[:300]
+        except (aiohttp.ClientError, TimeoutError, ValueError, KeyError) as error:
+            raise MediaError(
+                "My studio didn't answer. Please try again in a few minutes."
+            ) from error
+        # 400, 409 and 502 come with a sentence written for the customer.
+        raise MediaError(problem if response.status in (400, 409, 502) else SORRY)
+
+    return film
 
 
 def serve():
@@ -298,6 +408,8 @@ def serve():
         # Connecting the mailbox again overwrites the Agentverse profile, so keep the README here.
         readme_path=str(PROFILE),
     )
+    # PITCH_VIDEO_URL is the public address of the watch pages. Without it, nothing is filmed.
+    video_url = os.environ.get("PITCH_VIDEO_URL", "")
     # PITCH_PUBLIC_URL is where customers can open the studio. Leave it unset until there is such
     # an address; set it to http://127.0.0.1:8010 to demo on the machine that runs the studio.
     desk = Desk(
@@ -307,6 +419,7 @@ def serve():
         os.environ.get("PITCH_PUBLIC_URL", ""),
         MEMORY,
         read_repo=readme,
+        film=studio_film(video_url, save_draft) if video_url else None,
     )
     chat = Protocol(spec=chat_protocol_spec)
     replies: set[asyncio.Task] = set()
@@ -314,6 +427,10 @@ def serve():
     async def reply(ctx: Context, sender: str, text: str):
         try:
             answer = await desk.answer(f"{sender}|{ctx.session}", text)
+            if isinstance(answer, Later):
+                # Two separate messages, minutes apart, so they can't arrive out of order.
+                await ctx.send(sender, chat_reply(answer.now))
+                answer = await answer.later
         except Exception:
             logger.exception("reply failed")
             answer = SORRY

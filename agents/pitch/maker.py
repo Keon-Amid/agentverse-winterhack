@@ -32,7 +32,10 @@ WRITE_SCENES = f"""You direct short demo videos. Read the chat and write the vid
 problem, the last scene says what to do next. Use only facts from the chat. Never invent numbers, \
 customers or features.
 - picture_N: what the camera sees, in one or two sentences: subject, setting, light, camera move. \
-Keep the same style and characters across scenes. No words, logos, app screens or user interfaces.
+Each picture is drawn by an artist who can't see the other scenes, so never write "the same" or \
+"again". If a person or object appears in several scenes, repeat the same full description word for \
+word each time: age, hair, build, clothes and colors. End every picture with the same short style \
+phrase. No words, logos, app screens or user interfaces.
 If `current` has scenes, the customer is asking for changes. Change only what they asked for and \
 copy every other field word for word.
 - note: one short sentence telling the customer what you made or changed.
