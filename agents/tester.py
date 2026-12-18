@@ -133,6 +133,15 @@ def make_tester(on_request=None) -> tuple[Agent, Callable[..., Awaitable[Answer]
     return agent, ask
 
 
+async def scouts_test(desk: FrontDesk, text: str) -> str:
+    """Scout asks in JSON and gets JSON back, in the same chat."""
+    try:
+        request = json.loads(text)["test_request"]
+    except (ValueError, KeyError, TypeError):
+        request = None
+    return json.dumps({"test_results": await desk.test_for_scout(request)}, ensure_ascii=False)
+
+
 def save(report: Report, path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(to_json(report) + "\n")
@@ -160,6 +169,11 @@ def serve():
         replies.add(task)
         task.add_done_callback(replies.discard)
 
+    async def answer_to(sender: str, chat: tuple, text: str):
+        if sender == SCOUT:
+            return await scouts_test(desk, text)
+        return await desk.answer(chat, text)
+
     async def reply(ctx: Context, sender: str, text: str):
         async def send(message: ChatMessage):
             async with asyncio.timeout(REPLY_TIMEOUT_SECONDS):
@@ -169,7 +183,7 @@ def serve():
 
         stream = None
         try:
-            answer = await desk.answer((sender, ctx.session), text)
+            answer = await answer_to(sender, (sender, ctx.session), text)
             if answer is None:
                 return
             if isinstance(answer, str):
@@ -214,12 +228,13 @@ def serve():
         save(report, REPORTS / f"{address}-{'job' if job else 'check'}.json")
         return report
 
-    async def share(report: Report) -> bool:
+    async def share(report: Report) -> str:
         answer = await ask(SCOUT, to_json(report))
-        recorded = (answer.text or "").startswith("Recorded")
-        if not recorded:
-            agent._logger.warning(f"Scout did not record a report: {describe(answer)}")
-        return recorded
+        for said, outcome in (("Recorded", "recorded"), ("Kept", "kept")):
+            if (answer.text or "").startswith(said):
+                return outcome
+        agent._logger.warning(f"Scout did not record a report: {describe(answer)}")
+        return "lost"
 
     agent, ask = make_tester(on_request)
     jobs = Job.load(PRIVACY_JOB), Job.load(REMOVAL_JOB)

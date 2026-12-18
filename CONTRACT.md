@@ -95,6 +95,17 @@ Two kinds of test write the same shape, with different checks:
 }
 ```
 
+### test.request@1: Scout → tester
+
+Lets Scout test an agent for a buyer who said yes, without the buyer leaving Scout's chat.
+
+- **Call:** one chat message from Scout's address to the tester. The answer comes back in the same chat, as one message. Wait up to 100 seconds. The tester ignores anything else Scout sends, so the two can't end up in a loop.
+- **Input:** `{"test_request": {"agents": [1 to 3 addresses], "claim": "<what they do>", "check": "private-details" | "privacy" | null}}`. Comparing 2 or 3 agents needs a `check`, because without one each agent gets different messages. `"privacy"` also checks source links.
+- **Output:** `{"test_results": {"reports": [test.report, ...], "untested": [addresses], "error": null | "<why>"}}`. Every report has `requested_by: "buyer"`.
+- **Fails are included, for this buyer only.** Scout must not store or show them to anyone else, because anyone could ask for a test to make a rival look bad.
+- **Sample:** `{"test_request": {"agents": ["agent1q..."], "claim": "Removes private details from text", "check": "private-details"}}`
+- **Check:** `uv run pytest -q tests/test_front_desk.py tests/test_tester.py`
+
 ### scout.plan@4: Scout → Pitch Crew
 
 - **Call:** Scout's reply in ASI:One, and the JSON it hands Pitch Crew.

@@ -21,6 +21,7 @@ from uagents_core.types import DeliveryStatus
 from agents.common import chat_reply
 
 REPLY_TIMEOUT_SECONDS = 60
+TEST_REQUEST = '"test_request"'  # the only thing a never-answered agent can ask us
 # An answer can be several messages, so listen this long after it looks finished.
 SETTLE_SECONDS = 2
 
@@ -120,7 +121,7 @@ class Customer:
         if inbox is not None:
             return
         if (
-            sender in self._never_answer
+            (sender in self._never_answer and TEST_REQUEST not in msg.text())
             or key in self._finished
             or any(sender == who for who, _ in self._waiting)
         ):

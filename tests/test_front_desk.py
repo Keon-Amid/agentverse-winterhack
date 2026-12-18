@@ -44,7 +44,7 @@ def desk(
         front.levels.append(report.level)
         if isinstance(scout, Exception):
             raise scout
-        return scout
+        return {True: "recorded", False: "lost"}.get(scout, scout)
 
     front = FrontDesk(run_test, model, US, share, PRIVACY_JOB, REMOVAL_JOB)
     front.shared, front.levels, front.asked, front.again = [], [], [], []
@@ -442,3 +442,48 @@ def test_one_broken_test_keeps_the_other_agents_report():
     front, _ = desk(test=test, removal_check=True)
     pieces = asyncio.run(say(front, f"Test my {THEM} and {other}. They redact."))
     assert "**PASS**" in pieces[0] and "no verdict" in pieces[-1]
+
+
+def test_says_so_when_scout_already_has_the_owners_report():
+    front, _ = desk(owner_agreed=False, buying=True, scout="kept")
+    _, reply = chat_with(front, f"I might buy {THEM}. It plans trips.", "yes")
+    assert "already shows it as Verified by Benchmark" in reply and "again" not in reply
+
+
+def ask_for_scout(front, **request):
+    return asyncio.run(front.test_for_scout({"claim": "Redacts text"} | request))
+
+
+def test_scout_can_have_agents_compared_and_gets_fails_too():
+    other = "agent1" + "p" * 59
+    front, tested = desk(passes=[True, False])
+    result = ask_for_scout(front, agents=[THEM, other], check="private-details")
+    assert [r["passed"] for r in result["reports"]] == [True, False] and not result["error"]
+    assert {r["requested_by"] for r in result["reports"]} == {"buyer"}
+    assert {job for _, _, job in tested} == {REMOVAL_JOB} and front.shared == []
+
+
+def test_bad_requests_from_scout_test_nothing():
+    other = "agent1" + "p" * 59
+    for bad in (
+        {"agents": []},
+        {"agents": [US]},
+        {"agents": ["agent1short"]},
+        {"agents": [THEM, THEM], "check": "privacy"},
+        {"agents": [THEM, other]},  # comparing needs a shared check
+        {"agents": [THEM], "check": "everything"},
+        {"agents": [THEM], "claim": " "},
+        {"agents": THEM},
+    ):
+        front, tested = desk()
+        assert ask_for_scout(front, **bad)["error"] and not tested, bad
+    assert asyncio.run(front.test_for_scout(None))["error"]
+
+
+def test_scout_hears_which_agent_could_not_be_tested():
+    async def test():
+        raise ScoringError("ASI:One is down.")
+
+    front, _ = desk(test=test)
+    result = ask_for_scout(front, agents=[THEM])
+    assert result["untested"] == [THEM] and result["reports"] == [] and not front._busy

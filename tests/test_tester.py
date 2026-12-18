@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import itertools
+import json
 import logging
 from types import SimpleNamespace
 from uuid import uuid4
@@ -385,3 +386,45 @@ def test_text_parts_in_one_stream_message_preserve_the_original_spacing():
         await hear(ChatMessage([EndStreamContent(stream)]))
 
     assert ask(agent).text == "https://example.org/library"
+
+
+def test_scouts_request_is_answered_in_json(monkeypatch, tmp_path):
+    monkeypatch.setattr(tester, "REPORTS", tmp_path)
+    service = chat_service(monkeypatch)
+    sent = []
+
+    async def send(to, msg):
+        sent.append((to, msg.text()))
+        return SimpleNamespace(status=DeliveryStatus.DELIVERED)
+
+    async def chat(text):
+        ctx = SimpleNamespace(session=uuid4(), send=send, logger=logging.getLogger("test"))
+        await service.on_request(ctx, tester.SCOUT, text)
+        async with asyncio.timeout(1):
+            while not sent:
+                await asyncio.sleep(0)
+
+    them = "agent1" + "q" * 59
+    request = {"agents": [them], "claim": "Plans trips", "check": None}
+    asyncio.run(chat(json.dumps({"test_request": request})))
+    ((to, text),) = sent
+    (report,) = json.loads(text)["test_results"]["reports"]
+    assert to == tester.SCOUT and service.tested == [them]
+    assert report["agent"] == them and report["requested_by"] == "buyer" and not report["passed"]
+    sent.clear()
+    asyncio.run(chat('"test_request" but not JSON'))
+    assert json.loads(sent[0][1])["test_results"]["error"] and len(service.tested) == 1
+
+
+def test_scout_can_only_ask_for_tests():
+    requests = []
+
+    async def on_request(ctx, sender, text):
+        requests.append(text)
+
+    async def agent(hear):
+        for text in ("What is your budget?", '{"test_request": {}}'):
+            await hear(chat_reply(text), sender="agent1scout", session=uuid4())
+
+    ask(agent, on_request=on_request, never=["agent1scout"])
+    assert requests == ['{"test_request": {}}']

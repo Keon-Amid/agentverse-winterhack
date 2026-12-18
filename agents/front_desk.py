@@ -4,7 +4,7 @@ import asyncio
 import logging
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable, Hashable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 from agents.job import Job
 from agents.scoring import LEVELS, AskModel, Report, ScoringError, object_schema
@@ -127,8 +127,9 @@ class Test:
 
 # (address, claim, job, who asked, whether to repeat the messages of the last such test)
 RunTest = Callable[[str, str, Job | None, str, bool], Awaitable[Report]]
-# Sends a report to Scout, which then shows buyers its level. False if Scout didn't take it.
-Share = Callable[[Report], Awaitable[bool]]
+# Sends a report to Scout, which then shows buyers its level. Says what Scout did with it:
+# "recorded", "kept" (it already has one the owner asked for) or "lost".
+Share = Callable[[Report], Awaitable[str]]
 
 YES = re.compile(r"\W*(yes|yep|yeah|yup|sure|ok|okay|please|do it|go ahead)", re.IGNORECASE)
 # "OK, don't send it" and "Okay, what failed?" start like a yes but aren't one.
@@ -330,6 +331,38 @@ class FrontDesk:
             self._offered.pop(oldest, None)
             self._last.pop(oldest, None)
 
+    async def test_for_scout(self, request: object) -> dict:
+        """Runs a buyer's test that Scout asked for. The `test.request` interface in CONTRACT.md."""
+        try:
+            agents, claim, check = request["agents"], request["claim"], request.get("check")
+            jobs = {None: None, "privacy": self._privacy_job, "private-details": self._removal_job}
+            job = jobs[check]
+            known = all(ADDRESS.fullmatch(a) and a != self._own_address for a in agents)
+            # Messages written to fit one claim can't compare agents.
+            most = MAX_COMPARED if job else 1
+            if not (known and claim.strip() and 1 <= len(agents) == len(set(agents)) <= most):
+                raise ValueError(request)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            return {"reports": [], "untested": [], "error": "I can't read that test request."}
+        if len(self._busy) >= MAX_WAITING:
+            return {"reports": [], "untested": agents, "error": "I have a full queue right now."}
+        turn = object()  # holds a place in the queue like any other customer
+        self._busy.add(turn)
+        try:
+            async with self._one_at_a_time:
+                results = await asyncio.gather(
+                    *(self._run_test(a, claim.strip()[:300], job, "buyer", False) for a in agents),
+                    return_exceptions=True,
+                )
+        finally:
+            self._busy.discard(turn)
+        untested = [a for a, r in zip(agents, results, strict=True) if isinstance(r, BaseException)]
+        return {
+            "reports": [asdict(r) for r in results if isinstance(r, Report)],
+            "untested": untested,
+            "error": "Some agents couldn't be tested." if untested else None,
+        }
+
     async def _explain(self, chat: Hashable, history: list[dict]) -> str:
         data = {"chat": history, "latest_report": self._reported.get(chat, "")}
         try:
@@ -343,8 +376,15 @@ class FrontDesk:
             taken = [await self._share(report) for report in reports]
         except Exception:
             logger.exception("Could not share with Scout")
-            taken = [False]
-        if all(taken):
+            taken = ["lost"]
+        if "lost" not in taken and "kept" in taken:
+            # Only a buyer's report is ever kept out, and trying again would change nothing.
+            return (
+                f"Scout already shows {'it' if len(taken) == 1 else 'at least one of them'} as "
+                f"{LEVELS['owner']}, because its owner asked for a test. That stays, so there's "
+                "nothing more to do."
+            )
+        if "lost" not in taken:
             which = "it" if len(taken) == 1 else "them"
             return f"Done. Scout now shows {which} as {reports[0].level}."
         return "Scout didn't confirm it got the report. Please run the test again in a few minutes."
