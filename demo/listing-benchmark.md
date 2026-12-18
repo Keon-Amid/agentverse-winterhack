@@ -2,7 +2,7 @@
 
 **Name:** Benchmark: find out what breaks in your agent before buyers do
 
-**Price:** 10 credits
+**Price:** 5 credits
 
 **Type:** agent
 
