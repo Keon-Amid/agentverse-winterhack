@@ -12,8 +12,8 @@ from pathlib import Path
 from aiohttp import ClientError, web
 from dotenv import load_dotenv
 
-from agents.pitch import maker
-from agents.pitch.media import MediaError, mix, video_seconds
+from agents.pitch import maker, repo
+from agents.pitch.media import MediaError, lay_voice, mix, video_seconds
 from agents.pitch.timing import as_json, time_script, to_srt
 from agents.scoring import AskModel, ScoringError, ask_asi_one
 
@@ -25,9 +25,11 @@ MAX_UPLOAD = 1024**3
 VIDEO_TYPES = {".mp4", ".mov", ".webm", ".m4v"}
 AUDIO_TYPES = {"audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg", "audio/wav": "wav"}
 MAX_MESSAGE = 4000
+MAX_SPOKEN_LINES = 12  # each line read by the AI voice is one paid request
 ROOT = web.AppKey("root", Path)
 ASK = web.AppKey("ask", object)
 RUNWARE = web.AppKey("runware", maker.Runware)
+READ = web.AppKey("read", object)
 BUSY = web.AppKey("busy", set)
 
 
@@ -113,6 +115,44 @@ async def add_take(request: web.Request) -> web.Response:
     project["takes"].append(take)
     save(path, project)
     return web.json_response(take, status=201)
+
+
+async def ai_voice(request: web.Request) -> web.Response:
+    """Add a take read by the AI voice: each line starts when its words light up."""
+    path = folder(request)
+    busy = request.app[BUSY]
+    if path.name in busy:
+        raise web.HTTPConflict(text="The AI voice is still reading. It takes about a minute.")
+    busy.add(path.name)
+    try:
+        project = load(path)
+        lines, _ = time_script(project["script"], project["seconds"])
+        if not 0 < len(lines) <= MAX_SPOKEN_LINES:
+            raise MediaError(
+                f"The AI voice reads up to {MAX_SPOKEN_LINES} lines. Shorten the script."
+            )
+        number = len(project["takes"]) + 1
+        spoken = [path / f"spoken-{number}-{n}.mp3" for n in range(len(lines))]
+        try:
+            runware = request.app[RUNWARE]
+            costs = await asyncio.gather(
+                *(runware.speak(line.text, file) for line, file in zip(lines, spoken, strict=True))
+            )
+            starts = [line.start for line in lines] + [project["seconds"]]
+            clips = [(file, starts[n], starts[n + 1] - starts[n]) for n, file in enumerate(spoken)]
+            take = {"file": f"take-{number}.wav", "offset": 0.0, "ai": True}
+            await lay_voice(clips, project["seconds"], path / take["file"])
+        finally:
+            for file in spoken:
+                file.unlink(missing_ok=True)
+        project = load(path)  # a take recorded while we waited must not be lost
+        if len(project["takes"]) + 1 != number:
+            raise MediaError("A take was recorded while the AI voice was reading. Try again.")
+        project["takes"].append(take)
+        save(path, project)
+        return web.json_response({**take, "cost": round(sum(costs), 4)}, status=201)
+    finally:
+        busy.discard(path.name)
 
 
 async def export(request: web.Request) -> web.Response:
@@ -248,7 +288,8 @@ async def tell(request: web.Request) -> web.Response:
     if not 0 < len(text) <= MAX_MESSAGE:
         raise web.HTTPBadRequest(text=f"Write something, up to {MAX_MESSAGE} characters.")
     with Draft(request, new="id" not in request.match_info) as draft:
-        chat = [*draft.data["chat"], {"from": "customer", "text": text}]
+        told = await request.app[READ](text)
+        chat = [*draft.data["chat"], {"from": "customer", "text": told}]
         scenes, note = await maker.write_scenes(chat, draft.data["scenes"], request.app[ASK])
         draft.data.update(chat=[*chat, {"from": "crew", "text": note}], scenes=scenes, film=None)
         draft.save()
@@ -343,18 +384,21 @@ def make_app(
     root: Path = DEFAULT_ROOT,
     ask: AskModel = ask_asi_one,
     runware: maker.Runware | None = None,
+    read=repo.with_repo,
 ) -> web.Application:
     app = web.Application(client_max_size=MAX_UPLOAD, middlewares=[plain_errors])
     app[ROOT] = root
     app[ASK] = ask
     app[RUNWARE] = runware or maker.Runware()
     app[BUSY] = set()
+    app[READ] = read
     app.add_routes([
         web.get("/", page),
         web.post("/api/projects", create),
         web.get("/api/projects/{id}", show),
         web.put("/api/projects/{id}/script", set_script),
         web.post("/api/projects/{id}/takes", add_take),
+        web.post("/api/projects/{id}/voice", ai_voice),
         web.post("/api/projects/{id}/export", export),
         web.get("/media/{id}/{name}", media),
         web.get("/make", maker_page),

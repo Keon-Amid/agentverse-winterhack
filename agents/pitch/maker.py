@@ -13,6 +13,7 @@ from pathlib import Path
 
 import aiohttp
 
+from agents.director.runware_video import build_tts_payload
 from agents.pitch.media import MediaError, run, video_seconds
 from agents.scoring import AskModel, object_schema
 
@@ -112,6 +113,20 @@ class Runware:
             "width": WIDTH, "height": HEIGHT, "duration": seconds,
             "deliveryMethod": "async", "includeCost": True,
         })  # fmt: skip
+        result = await self._wait(task, "videoURL")
+        await self._download(result["videoURL"], out)
+        return float(result.get("cost") or 0)
+
+    async def speak(self, text: str, out: Path) -> float:
+        """One line read aloud by the AI voice that Director (agents/director) uses."""
+        task = str(uuid.uuid4())
+        first = await self._post({**build_tts_payload(text), "taskUUID": task})
+        result = first if first.get("audioURL") else await self._wait(task, "audioURL")
+        await self._download(result["audioURL"], out)
+        return float(result.get("cost") or 0)
+
+    async def _wait(self, task: str, wanted: str) -> dict:
+        """Ask until the result has the link we want. Asking is free."""
         misses = 0
         try:
             async with asyncio.timeout(FILM_TIMEOUT):
@@ -121,16 +136,14 @@ class Runware:
                         result = await self._post({"taskType": "getResponse", "taskUUID": task})
                         misses = 0
                     except aiohttp.ClientError:
-                        misses += 1  # checking is free, so a dropped connection is worth retrying
+                        misses += 1  # a dropped connection is worth retrying
                         if misses > 5:
                             raise
                         continue
-                    if result.get("videoURL"):
-                        break
+                    if result.get(wanted):
+                        return result
         except TimeoutError as error:
-            raise MediaError("Runware took too long to film a scene. Try again.") from error
-        await self._download(result["videoURL"], out)
-        return float(result.get("cost") or 0)
+            raise MediaError("Runware took too long. Try again.") from error
 
     async def _post(self, task: dict) -> dict:
         if not self._key:

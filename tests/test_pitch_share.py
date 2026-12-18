@@ -35,7 +35,7 @@ def test_the_page_shows_the_video_and_what_it_says(tmp_path):
     ((status, headers, body),) = ask(tmp_path, f"/v/{VIDEO}")
     page = body.decode()
     assert status == 200 and "<h1>Buying an agent is a gamble.</h1>" in page
-    assert f'src="/v/{VIDEO}/video.mp4"' in page and "8 seconds · No voice yet" in page
+    assert f'src="/v/{VIDEO}/video.mp4"' in page and "8 seconds. No voice yet." in page
     assert "<script>alert" not in page and "&lt;script&gt;alert(1)&lt;/script&gt; Scout" in page
     assert "default-src 'none'" in headers["Content-Security-Policy"]
     assert "{{" not in page

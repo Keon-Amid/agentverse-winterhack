@@ -80,7 +80,8 @@ DIDNT_FILM = "The filming didn't finish, and you weren't charged a video. {probl
 SORRY = "Sorry, that didn't work. Please try again."
 
 GREETING = re.compile(
-    r"(hi|hey|hello|help|start|menu|what can you do|who are you)\b", re.IGNORECASE
+    r"(hi|hey|hello|help|start|menu|what can you do|who are you|what do you do|how does (this|it) work|how do you work)\b",
+    re.IGNORECASE,
 )
 THANKS = re.compile(
     r"(thanks|thank you|thx|ty|ok|okay|great|nice|cool|perfect|got it)\b", re.IGNORECASE
@@ -106,7 +107,7 @@ LISTING_SCHEMA = object_schema(name="string", description="string", test_prompt=
 
 
 WriteScenes = Callable[[list[dict], list[dict], AskModel], Awaitable[tuple[list[dict], str]]]
-# The README of a public GitHub repo, or None if it can't be read.
+# What a public GitHub repo says about itself, or None if it can't be read.
 ReadRepo = Callable[[str], Awaitable[str | None]]
 # Films the scenes and returns the public page to watch the video on. Costs money.
 Film = Callable[[list[dict], list[dict]], Awaitable[str]]
@@ -391,10 +392,10 @@ def serve():
     )
 
     from agents.common import chat_reply  # also loads .env
+    from agents.pitch import repo
     from agents.pitch.maker import write_scenes
     from agents.pitch.studio import save_draft
     from agents.scoring import ask_asi_one
-    from agents.scout.github import readme
 
     seed = os.environ.get("AGENT_SEED")
     if not seed:
@@ -418,7 +419,7 @@ def serve():
         save_draft,
         os.environ.get("PITCH_PUBLIC_URL", ""),
         MEMORY,
-        read_repo=readme,
+        read_repo=repo.read,
         film=studio_film(video_url, save_draft) if video_url else None,
     )
     chat = Protocol(spec=chat_protocol_spec)

@@ -6,96 +6,167 @@
 <title>Pitch Crew</title>
 <link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap">
 <style>
-:root { --blue: #1f1ad6; --deep: #130f9c; --ink: #07063d; --white: #fffef5; --sung: #ffe500; --line: rgb(255 254 245 / .28) }
+:root {
+  --bg: #14161a; --panel: #1b1e24; --raised: #262a32; --hover: #2f343e; --line: #30353f;
+  --text: #f1f2f4; --dim: #a0a6b1; --faint: #636a76; --rec: #ef4a3f; --bad: #ff9389; --focus: #8ab4ff;
+}
 * { box-sizing: border-box; margin: 0 }
 [hidden] { display: none !important }
-body { min-height: 100dvh; background: var(--blue); color: var(--white); font: 500 17px/1.45 "Familjen Grotesk", "Avenir Next", "Segoe UI", sans-serif }
+body {
+  min-height: 100dvh; background: var(--bg); color: var(--text);
+  font: 400 16px/1.5 "Instrument Sans", "Helvetica Neue", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
+}
 button, textarea { font: inherit; color: inherit }
-:focus-visible { outline: 3px solid var(--sung); outline-offset: 3px }
-.btn { max-width: 100%; min-height: 48px; padding: 0 22px; border: 0; border-radius: 8px; font-weight: 700; background: var(--deep); cursor: pointer; transition: background .15s }
-.btn:hover { background: var(--ink) }
-.btn.main { background: var(--sung); color: var(--ink) }
-.btn.main:hover { background: var(--white) }
+a { color: inherit; text-underline-offset: 3px }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+h1 { font-size: clamp(30px, 4vw, 42px); font-weight: 600; line-height: 1.1; letter-spacing: -.02em; text-wrap: balance }
+h2 { font-size: 18px; font-weight: 600 }
+.lede { color: var(--dim); font-size: 18px; max-width: 54ch }
+.bar { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 24px; border-bottom: 1px solid var(--line) }
+.mark { font-weight: 600; text-decoration: none; letter-spacing: -.01em }
+.where { color: var(--dim) }
+.where::before { content: "/"; margin: 0 10px 0 2px; color: var(--faint) }
+.grow { flex: 1 }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; max-width: 100%; min-height: 40px;
+  padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised);
+  font-weight: 500; font-size: 15px; text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.btn:hover { background: var(--hover) }
+.btn.main { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600 }
+.btn.main:hover { background: #fff }
+.btn.ghost { background: none; border-color: transparent; color: var(--dim) }
+.btn.ghost:hover { background: var(--raised); color: var(--text) }
 .btn:disabled { opacity: .45; cursor: not-allowed }
-a.btn { display: inline-grid; place-items: center; text-decoration: none; color: inherit }
-a.btn.main { color: var(--ink) }
-main { grid-template-columns: minmax(0, 1fr); max-width: 1240px; margin: auto; padding: clamp(24px, 6vh, 64px) 28px 40px; display: grid; gap: 28px }
-h1 { font-size: clamp(42px, 7.4vw, 92px); line-height: .95; letter-spacing: -.035em; text-wrap: balance }
-h1 em { font-style: normal; color: var(--sung) }
-video { max-width: 100% }
-.working h1 { font-size: 24px; letter-spacing: 0 }
-textarea { width: 100%; min-height: 150px; padding: 16px 18px; resize: vertical; border: 0; border-radius: 14px; background: var(--white); color: var(--ink); font-size: 19px }
-.working textarea { min-height: 84px }
-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px }
-.row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap }
-#note { color: var(--sung); min-height: 1.5em }
-#scenes { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 20px }
-#scenes li { display: grid; gap: 10px; align-content: start }
-.frame { aspect-ratio: 1280 / 704; width: 100%; object-fit: cover; border-radius: 10px; background: var(--ink); display: block }
-.say { font-size: 20px; font-weight: 700; line-height: 1.3 }
-.swap { justify-self: start; padding: 10px 0; min-height: 44px; border: 0; background: none; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; font-size: 16px }
-.swap { position: relative }
+.note { min-height: 1.5em; color: var(--dim); font-size: 15px }
+.note.bad { color: var(--bad) }
+textarea {
+  width: 100%; padding: 14px 16px; resize: vertical; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--panel); line-height: 1.5;
+}
+textarea::placeholder { color: var(--faint) }
+textarea:focus-visible { outline: none; border-color: var(--focus) }
+video { background: #000 }
+@media (pointer: coarse) { .btn { min-height: 44px } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
+
+.bar { position: relative }
+.busy .bar::after {
+  content: ""; position: absolute; left: 0; bottom: -1px; width: 30%; height: 2px; background: var(--text);
+  animation: slide 1.1s ease-in-out infinite;
+}
+@keyframes slide { from { transform: translateX(-100%) } to { transform: translateX(334%) } }
+main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; max-width: 680px; margin: 0 auto; padding: 12vh 24px 48px }
+#side { display: grid; gap: 16px; align-content: start; min-width: 0 }
+#intro { display: grid; gap: 12px; margin-bottom: 8px }
+.composer { display: grid; gap: 8px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel) }
+.composer:focus-within { border-color: var(--focus) }
+.composer textarea { resize: none; min-height: 132px; border: 0; background: none; padding: 10px 12px }
+.composer .row { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap }
+#said { color: var(--dim) }
+#next { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line) }
+#next .btn { min-height: 44px }
+#next p { color: var(--dim); font-size: 14px }
+
+.working main { grid-template-columns: minmax(0, 1fr) 340px; gap: 40px; max-width: 1280px; padding-top: 32px; align-items: start }
+.working #side { position: sticky; top: 24px }
+.working .composer textarea { min-height: 88px }
+#board { display: grid; gap: 32px; min-width: 0 }
+#film { display: grid; gap: 14px }
+#film video { width: 100%; max-height: 64vh; border-radius: 10px }
+#film .row { display: flex; gap: 8px; flex-wrap: wrap }
+#scenes { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 28px 20px }
+#scenes li { display: grid; gap: 8px; align-content: start; min-width: 0 }
+.frame { display: block; width: 100%; aspect-ratio: 1280 / 704; object-fit: cover; border-radius: 8px; background: var(--panel) }
+div.frame { border: 1px dashed var(--line) }
+.meta { display: flex; justify-content: space-between; color: var(--dim); font-size: 14px }
+.say { font-size: 17px; line-height: 1.4 }
+.swap { position: relative; justify-self: start; padding: 6px 0; border: 0; background: none; color: var(--dim); font-size: 14px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer }
+.swap:hover { color: var(--text) }
 .swap input { position: absolute; left: 0; width: 1px; opacity: 0; pointer-events: none }
-.swap:focus-within { outline: 3px solid var(--sung) }
-#film { display: grid; gap: 16px; justify-items: start }
-#film video { width: 100%; max-height: 62vh; border-radius: 12px; background: var(--ink) }
-#said { font-size: 20px; max-width: 60ch }
+.swap:focus-within { outline: 2px solid var(--focus); outline-offset: 2px }
+@media (max-width: 860px) {
+  .working main { grid-template-columns: minmax(0, 1fr) }
+  .working #side { position: static }
+}
 </style>
 </head>
 <body>
+<header class="bar">
+  <a class="mark" href="/make">Pitch Crew</a>
+  <span class="grow"></span>
+  <button class="btn ghost" id="fresh" type="button" hidden>Start over</button>
+  <a class="btn ghost" href="/">Voice booth</a>
+</header>
 <main>
-  <h1 id="title">Tell us what you built. <em>Get a demo.</em></h1>
-  <section id="film" hidden>
-    <video id="video" controls playsinline></video>
-    <div class="row"><a class="btn main" id="booth">Add your voice and captions</a><a class="btn" id="download" download="demo.mp4">Download without sound</a></div>
-  </section>
-  <ol id="scenes"></ol>
-  <p id="said" role="status" hidden></p>
-  <form id="ask">
-    <textarea id="text" required maxlength="4000" aria-label="Your message" placeholder="What does it do, who is it for, and why should they care?"></textarea>
-    <div class="row">
-      <button class="btn main" id="send">Draw the scenes</button>
-      <button class="btn main" id="draw" type="button" hidden>Draw the pictures</button>
-      <button class="btn" id="shoot" type="button" hidden></button>
-      <button class="btn" id="fresh" type="button" hidden>Start over</button>
-      <a class="btn" id="have" href="/">I already have a video</a>
+  <div id="board" hidden>
+    <section id="film" hidden>
+      <video id="video" controls playsinline></video>
+      <div class="row">
+        <a class="btn main" id="booth">Add voice and captions</a>
+        <a class="btn" id="download" download="demo.mp4">Download without sound</a>
+      </div>
+    </section>
+    <ol id="scenes"></ol>
+  </div>
+  <aside id="side">
+    <div id="intro">
+      <h1>Make a demo video for what you built</h1>
+      <p class="lede">Describe it, or paste a public GitHub link. You see every scene as a picture before anything is filmed.</p>
     </div>
-    <p id="note" role="status"></p>
-  </form>
+    <p id="said" role="status" hidden></p>
+    <form id="ask" class="composer">
+      <textarea id="text" required maxlength="4000" aria-label="Your message" placeholder="What does it do, who is it for, and why should they care?"></textarea>
+      <div class="row"><button class="btn main" id="send">Write the scenes</button></div>
+    </form>
+    <div id="next" hidden>
+      <button class="btn main" id="draw" type="button" hidden>Draw the pictures</button>
+      <button class="btn main" id="shoot" type="button" hidden></button>
+      <p id="cost"></p>
+    </div>
+    <p class="note" id="note" role="status"></p>
+  </aside>
 </main>
 <script>
 const $ = id => document.getElementById(id)
 let draft = null, busy = false
 const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el }
+const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 async function api(path, options) {
-  const answer = await fetch(path, options)
-  if (!answer.ok) throw new Error(await answer.text() || 'Something went wrong. Try again.')
+  const answer = await fetch(path, options).catch(() => { throw Error("Pitch Crew isn't running. Start it again, then retry.") })
+  if (!answer.ok) throw new Error(await answer.text() || 'That didn\'t work. Try again.')
   return answer.json()
 }
 const post = (path, body = {}) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+const tell = (text = '', bad = false) => { $('note').textContent = text; $('note').classList.toggle('bad', bad) }
 
 async function work(message, job) {
   if (busy) return false
-  busy = true; $('note').textContent = message; lock()
+  busy = true; tell(message); lock()
   let ok = true
-  try { draft = await job(); location.hash = draft.id; $('note').textContent = '' }
+  try { draft = await job(); location.hash = draft.id; tell() }
   catch (error) {
     ok = false
     // Finished scenes are saved even when one fails, so show what we have.
     if (draft) try { draft = await api('/api/drafts/' + draft.id) } catch {}
-    $('note').textContent = error.message
+    tell(error.message, true)
   }
   busy = false; show(); return ok
 }
-const lock = () => document.querySelectorAll('button, #scenes input').forEach(el => el.disabled = busy)
+function lock() {
+  document.body.classList.toggle('busy', busy)
+  document.querySelectorAll('button, #scenes input').forEach(el => el.disabled = busy)
+}
 
-function scene(s, index) {
+function scene(s, index, start) {
   const path = `/api/drafts/${draft.id}/scenes/${index + 1}/clip`
   const frame = s.clip ? make('video', { className: 'frame', src: s.clip, muted: true, loop: true, playsInline: true, autoplay: !matchMedia('(prefers-reduced-motion: reduce)').matches })
-    : s.still ? make('img', { className: 'frame', src: s.still, alt: s.picture }) : make('div', { className: 'frame' })
+    : s.still ? make('img', { className: 'frame', src: s.still, alt: s.picture }) : make('div', { className: 'frame', title: s.picture })
   let swap
   if (s.own) {
     swap = make('button', { className: 'swap', type: 'button', textContent: 'Use the drawn scene instead' })
@@ -105,22 +176,28 @@ function scene(s, index) {
     file.onchange = () => file.files[0] && work('Adding your recording…', () => api(`${path}?name=${encodeURIComponent(file.files[0].name)}`, { method: 'PUT', body: file.files[0] }))
     swap = make('label', { className: 'swap' }, 'Use my own recording', file)
   }
-  return make('li', {}, frame, make('p', { className: 'say', textContent: s.say }), make('span', { textContent: `${s.seconds} seconds` }), swap)
+  const meta = make('div', { className: 'meta' }, make('span', { textContent: `Scene ${index + 1}${s.own ? ', your recording' : ''}` }),
+    make('span', { textContent: `${clock(start)} to ${clock(start + s.seconds)}` }))
+  return make('li', {}, frame, meta, make('p', { className: 'say', textContent: s.say }), swap)
 }
 
 function show() {
   document.body.classList.toggle('working', !!draft)
   if (draft) {
-    $('title').textContent = 'Pitch Crew'
-    $('scenes').replaceChildren(...draft.scenes.map(scene))
+    let start = 0
+    $('scenes').replaceChildren(...draft.scenes.map((s, i) => { const el = scene(s, i, start); start += s.seconds; return el }))
     const last = draft.chat.at(-1)
     $('said').hidden = !last; $('said').textContent = last?.text ?? ''
-    $('text').placeholder = 'What should change? "Make scene 2 funnier", "set it at night"'
-    $('send').textContent = 'Change it'
+    $('text').placeholder = 'What should change? "Open with the problem", "set scene 2 at night"'
+    $('send').textContent = 'Change it'; $('send').classList.remove('main')
+    $('board').hidden = $('fresh').hidden = false; $('intro').hidden = true
     const blank = draft.scenes.some(s => !s.still && !s.own)
+    $('next').hidden = !blank && !!draft.film
     $('draw').hidden = !blank
-    $('shoot').hidden = blank || !!draft.film; $('fresh').hidden = false; $('have').hidden = true
+    $('shoot').hidden = blank || !!draft.film
     $('shoot').textContent = draft.price ? `Film it (about $${draft.price.toFixed(2)})` : 'Put it together (free)'
+    $('cost').textContent = blank ? 'Pictures cost less than a cent each.'
+      : 'Filming takes about a minute. Scenes you already filmed are reused, so a change only pays for what changed.'
     $('film').hidden = !draft.film
     if (draft.film) {
       const src = `/media/${draft.film}/source.mp4`
@@ -134,11 +211,12 @@ function show() {
 $('ask').onsubmit = async event => {
   event.preventDefault()
   const text = $('text').value.trim()
-  if (text && await work(draft ? 'Making that change…' : 'Writing and drawing your scenes…',
+  if (text && await work(draft ? 'Making that change…' : 'Writing and drawing your scenes. This takes about half a minute…',
     () => post(draft ? `/api/drafts/${draft.id}/chat` : '/api/drafts', { text }))) $('text').value = ''
 }
-$('shoot').onclick = () => work('Filming. This takes about a minute…', () => post(`/api/drafts/${draft.id}/film`))
+$('text').addEventListener('keydown', event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) $('ask').requestSubmit() })
 $('draw').onclick = () => work('Drawing your scenes…', () => post(`/api/drafts/${draft.id}/draw`))
+$('shoot').onclick = () => work('Filming. This takes about a minute…', () => post(`/api/drafts/${draft.id}/film`))
 $('fresh').onclick = () => { location.hash = ''; location.reload() }
 if (location.hash.length > 1) work('Opening your draft…', () => api('/api/drafts/' + location.hash.slice(1)))
 </script>

@@ -3,105 +3,130 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pitch Crew voice booth</title>
+<title>Voice booth · Pitch Crew</title>
 <link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap">
 <style>
 :root {
-  --blue: #1f1ad6; --deep: #130f9c; --ink: #07063d; --white: #fffef5;
-  --sung: #ffe500; --rec: #ff3b2f; --line: rgb(255 254 245 / .28);
-  --ease: cubic-bezier(.2, .8, .2, 1);
+  --bg: #14161a; --panel: #1b1e24; --raised: #262a32; --hover: #2f343e; --line: #30353f;
+  --text: #f1f2f4; --dim: #a0a6b1; --faint: #636a76; --rec: #ef4a3f; --bad: #ff9389; --focus: #8ab4ff;
 }
 * { box-sizing: border-box; margin: 0 }
 [hidden] { display: none !important }
 body {
-  min-height: 100dvh; background: var(--blue); color: var(--white);
-  font: 500 17px/1.45 "Familjen Grotesk", "Avenir Next", "Segoe UI", sans-serif;
+  min-height: 100dvh; background: var(--bg); color: var(--text);
+  font: 400 16px/1.5 "Instrument Sans", "Helvetica Neue", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
 }
 button, textarea { font: inherit; color: inherit }
-button { cursor: pointer; border: 0; background: none }
-:focus-visible { outline: 3px solid var(--sung); outline-offset: 3px }
+a { color: inherit; text-underline-offset: 3px }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+h1 { font-size: clamp(30px, 4vw, 42px); font-weight: 600; line-height: 1.1; letter-spacing: -.02em; text-wrap: balance }
+h2 { font-size: 18px; font-weight: 600 }
+.lede { color: var(--dim); font-size: 18px; max-width: 54ch }
+.bar { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 24px; border-bottom: 1px solid var(--line) }
+.mark { font-weight: 600; text-decoration: none; letter-spacing: -.01em }
+.where { color: var(--dim) }
+.where::before { content: "/"; margin: 0 10px 0 2px; color: var(--faint) }
+.grow { flex: 1 }
 .btn {
-  min-height: 48px; padding: 0 22px; border-radius: 8px; font-weight: 700;
-  background: var(--deep); transition: background .15s, transform .15s var(--ease);
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; max-width: 100%; min-height: 40px;
+  padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised);
+  font-weight: 500; font-size: 15px; text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background .12s, border-color .12s;
 }
-.btn:hover { background: var(--ink) }
-.btn:active { transform: scale(.97) }
-.btn.main { background: var(--sung); color: var(--ink) }
-.btn.main:hover { background: var(--white) }
+.btn:hover { background: var(--hover) }
+.btn.main { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600 }
+.btn.main:hover { background: #fff }
+.btn.ghost { background: none; border-color: transparent; color: var(--dim) }
+.btn.ghost:hover { background: var(--raised); color: var(--text) }
 .btn:disabled { opacity: .45; cursor: not-allowed }
-.note { min-height: 1.5em }
-.note.bad { color: var(--sung) }
+.note { min-height: 1.5em; color: var(--dim); font-size: 15px }
+.note.bad { color: var(--bad) }
+textarea {
+  width: 100%; padding: 14px 16px; resize: vertical; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--panel); line-height: 1.5;
+}
+textarea::placeholder { color: var(--faint) }
+textarea:focus-visible { outline: none; border-color: var(--focus) }
+video { background: #000 }
+@media (pointer: coarse) { .btn { min-height: 44px } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
+
+body { display: grid; grid-template-rows: auto minmax(0, 1fr) }
+body.in-booth { height: 100dvh; min-height: 600px }
+body:not(.in-booth) .boothonly { display: none }
+body:has(#booth[data-mode=rec]) .bar .btn, body:has(#booth[data-mode=count]) .bar .btn { visibility: hidden }
 
 /* Setup */
-#setup { max-width: 1120px; margin: auto; padding: clamp(28px, 7vh, 84px) 28px; display: grid; gap: 36px }
-#setup h1 { font-size: clamp(44px, 8vw, 100px); line-height: .94; letter-spacing: -.035em; text-wrap: balance }
-#setup h1 em { font-style: normal; color: var(--sung) }
-#setup form { display: grid; grid-template-columns: 1fr 1fr; gap: 24px }
+#setup { display: grid; gap: 28px; align-content: start; width: 100%; max-width: 960px; margin: 0 auto; padding: 10vh 24px 48px }
+#setup header { display: grid; gap: 12px }
+#setup form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px }
 #drop {
-  display: grid; place-content: center; text-align: center; gap: 6px; min-height: 260px; padding: 24px;
-  border: 3px dashed var(--line); border-radius: 14px; cursor: pointer; transition: background .15s, border-color .15s;
+  position: relative; display: grid; place-content: center; text-align: center; gap: 4px; min-height: 240px; padding: 24px;
+  border: 1px dashed var(--faint); border-radius: 10px; color: var(--dim); cursor: pointer; transition: background .12s, border-color .12s;
 }
-#drop:hover, #drop.over, #drop:focus-within { background: var(--deep); border-color: var(--sung) }
-#drop strong { font-size: 24px; overflow-wrap: anywhere }
-#drop input { position: absolute; opacity: 0; pointer-events: none }
-textarea {
-  width: 100%; min-height: 260px; padding: 18px 20px; resize: vertical;
-  border: 0; border-radius: 14px; background: var(--white); color: var(--ink); font-size: 19px;
-}
-#setup .go { grid-column: 1 / -1; display: flex; align-items: center; gap: 20px; flex-wrap: wrap }
+#drop:hover, #drop.over, #drop:focus-within { background: var(--panel); border-color: var(--text) }
+#drop strong { color: var(--text); font-weight: 600; font-size: 18px; overflow-wrap: anywhere }
+#drop input { position: absolute; left: 0; width: 1px; opacity: 0; pointer-events: none }
+#setup textarea { min-height: 240px }
+#setup .go { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; flex-wrap: wrap }
 
 /* Booth */
-#booth { height: 100dvh; min-height: 560px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: 18px; padding: 18px 28px 22px }
-header, footer { display: flex; align-items: center; gap: 14px; flex-wrap: wrap }
-header h2 { font-size: 20px; margin-right: auto }
+#booth { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: 20px; padding: 24px 24px 20px; min-height: 0 }
 #stage { position: relative; display: grid; place-items: center; min-height: 0 }
-video { max-width: 100%; max-height: 100%; min-height: 0; border-radius: 10px; background: var(--ink) }
+#stage video { max-width: 100%; max-height: 100%; min-height: 0; border-radius: 10px }
 #count {
-  position: absolute; inset: 0; display: grid; place-content: center; font-weight: 700;
-  font-size: min(40vh, 340px); line-height: 1; color: var(--sung); -webkit-text-stroke: 10px var(--ink); paint-order: stroke fill;
+  position: absolute; inset: 0; display: grid; place-content: center; border-radius: 10px;
+  background: rgb(20 22 26 / .6); font-weight: 600; font-size: min(26vh, 200px); line-height: 1;
 }
-#lyrics { position: relative; min-height: 190px; padding-top: 34px; text-align: center }
-.line { display: none; max-width: 26em; margin: auto; font-weight: 700; text-wrap: balance }
-.line.now { display: block; font-size: clamp(30px, 4.3vw, 58px); line-height: 1.22; letter-spacing: -.015em }
-.line.next { display: block; font-size: 21px; opacity: .6; margin-top: 12px }
+#lyrics { position: relative; min-height: 168px; text-align: center }
+.line { display: none; max-width: 30em; margin: auto; text-wrap: balance }
+.line.now { display: block; font-size: clamp(26px, 3.4vw, 44px); font-weight: 600; line-height: 1.28; letter-spacing: -.015em; color: var(--faint) }
+.line.next { display: block; margin-top: 14px; font-size: 18px; color: var(--faint) }
 .word { display: inline-block; position: relative; white-space: pre }
-.now .word { -webkit-text-stroke: 7px var(--ink); paint-order: stroke fill }
 .now .word::after {
-  content: attr(data-t); position: absolute; inset: 0; color: var(--sung);
+  content: attr(data-t); position: absolute; inset: 0; color: var(--text);
   clip-path: inset(-10% calc(100% - var(--p, 0) * 100%) -10% -5%);
-  -webkit-text-stroke: 7px var(--ink); paint-order: stroke fill;
 }
-#ball {
-  position: absolute; left: 0; top: 0; width: 22px; height: 22px; margin: -11px; border-radius: 50%;
-  background: var(--sung); border: 4px solid var(--ink); box-sizing: content-box; pointer-events: none;
-}
-footer { justify-content: center; min-height: 68px }
-#rec { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 0 30px; font-size: 20px }
-#rec i { width: 18px; height: 18px; border-radius: 50%; background: var(--rec) }
-[data-mode=rec] #rec, [data-mode=count] #rec { background: var(--rec); color: var(--white) }
-[data-mode=rec] #rec i, [data-mode=count] #rec i { border-radius: 3px; background: var(--white) }
-#meter { width: 120px; height: 12px; border-radius: 6px; overflow: hidden; background: var(--ink) }
-#meter b { display: block; height: 100%; background: var(--sung); transform: scaleX(0); transform-origin: left }
+#ball { position: absolute; left: 0; top: 0; width: 28px; height: 3px; margin-left: -14px; border-radius: 2px; background: var(--text); pointer-events: none }
+footer { display: grid; justify-items: center; gap: 10px }
+.deck { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; padding: 8px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel) }
+#rec { min-height: 44px; min-width: 124px; padding: 0 20px; font-weight: 600 }
+#rec i { width: 12px; height: 12px; border-radius: 50%; background: var(--rec) }
+[data-mode=rec] #rec, [data-mode=count] #rec { background: var(--rec); border-color: var(--rec); color: #fff }
+[data-mode=rec] #rec i, [data-mode=count] #rec i { border-radius: 2px; background: #fff }
+#meter { width: 96px; height: 6px; border-radius: 3px; overflow: hidden; background: var(--raised) }
+#meter b { display: block; height: 100%; background: var(--text); transform: scaleX(0); transform-origin: left }
 #takes { display: flex; gap: 8px; flex-wrap: wrap }
-#takes .btn[aria-pressed=true] { box-shadow: inset 0 0 0 3px var(--sung) }
-[data-mode=rec] .quiet, [data-mode=count] .quiet { visibility: hidden }
-dialog { margin: auto; width: min(680px, calc(100% - 32px)); padding: 26px; border: 0; border-radius: 16px; background: var(--deep); color: var(--white) }
-dialog::backdrop { background: rgb(7 6 61 / .7) }
+#takes:not(:empty) { padding-left: 8px; border-left: 1px solid var(--line) }
+#takes .btn[aria-pressed=true] { border-color: var(--text) }
+[data-mode=rec] .quiet, [data-mode=count] .quiet { display: none }
+footer .note { text-align: center }
+
+dialog { margin: auto; width: min(680px, calc(100% - 32px)); padding: 24px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--text) }
+dialog::backdrop { background: rgb(10 11 13 / .72) }
 dialog form { display: grid; gap: 16px }
-dialog .row { display: flex; gap: 12px; justify-content: flex-end }
-#done video { width: 100%; max-height: 56vh }
-a.btn { display: inline-grid; place-items: center; text-decoration: none; color: inherit }
-a.btn.main { color: var(--ink) }
-@media (max-width: 760px) { #setup form { grid-template-columns: 1fr } #drop, textarea { min-height: 170px } }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+dialog textarea { min-height: 240px; background: var(--bg) }
+dialog .row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap }
+#done video { width: 100%; max-height: 56vh; border-radius: 8px }
+@media (max-width: 760px) { #setup form { grid-template-columns: minmax(0, 1fr) } #drop, #setup textarea { min-height: 160px } }
 </style>
 </head>
 <body>
+<header class="bar">
+  <a class="mark" href="/make">Pitch Crew</a><span class="where">Voice booth</span>
+  <span class="grow"></span>
+  <button class="btn ghost boothonly" id="edit">Edit script</button>
+  <button class="btn ghost boothonly" id="fresh">New video</button>
+</header>
 
 <main id="setup">
-  <h1>Your demo, in <em>your</em> voice.</h1>
+  <header>
+    <h1>Add your voice to a video</h1>
+    <p class="lede">Your script lights up word by word in time with the video while you record. No video yet? <a href="/make">Make one</a>.</p>
+  </header>
   <form id="new">
     <label id="drop">
       <input type="file" name="video" accept=".mp4,.mov,.m4v,.webm">
@@ -114,30 +139,27 @@ Start a line with a time to pin it:
 0:12 Now watch what happens."></textarea>
     <div class="go">
       <button class="btn main">Open the booth</button>
-      <a class="btn" href="/make">No video yet? Make one</a>
       <p class="note" id="setupNote" role="status"></p>
     </div>
   </form>
 </main>
 
 <main id="booth" data-mode="idle" hidden>
-  <header class="quiet">
-    <h2>Voice booth</h2>
-    <button class="btn" id="edit">Edit script</button>
-    <button class="btn" id="fresh">New video</button>
-  </header>
   <div id="stage">
     <video id="video" playsinline preload="auto"></video>
     <div id="count" hidden aria-live="assertive"></div>
   </div>
   <div id="lyrics"><div id="ball" aria-hidden="true"></div></div>
   <footer>
-    <button class="btn quiet" id="rehearse">Rehearse</button>
-    <button class="btn main" id="rec"><i></i><span>Record</span></button>
-    <div id="meter" aria-hidden="true" hidden><b></b></div>
-    <div id="takes" class="quiet"></div>
-    <button class="btn main quiet" id="export" hidden>Make the video</button>
-    <p class="note" id="note" role="status" style="flex-basis:100%;text-align:center"></p>
+    <div class="deck">
+      <button class="btn ghost quiet" id="rehearse">Rehearse</button>
+      <button class="btn" id="rec"><i></i><span>Record</span></button>
+      <div id="meter" aria-hidden="true" hidden><b></b></div>
+      <button class="btn ghost quiet" id="ai">Use an AI voice</button>
+      <div id="takes" class="quiet"></div>
+      <button class="btn main quiet" id="export" hidden>Make the video</button>
+    </div>
+    <p class="note" id="note" role="status"></p>
   </footer>
 </main>
 
@@ -145,22 +167,21 @@ Start a line with a time to pin it:
   <h2>Edit script</h2>
   <textarea id="script" aria-label="Script"></textarea>
   <p class="note bad" id="editNote" role="alert"></p>
-  <div class="row"><button class="btn" value="cancel" formnovalidate>Cancel</button>
-  <button class="btn main" id="saveScript" type="button">Save</button></div>
+  <div class="row"><button class="btn ghost" value="cancel" formnovalidate>Cancel</button>
+  <button class="btn main" id="saveScript" type="button">Save script</button></div>
 </form></dialog>
 
 <dialog id="done"><form method="dialog">
-  <h2>That's your demo.</h2>
+  <h2>Your video is ready</h2>
   <video id="final" controls playsinline></video>
-  <div class="row"><button class="btn">Back to the booth</button>
-  <a class="btn" id="srt" download="captions.srt">Captions</a>
+  <div class="row"><button class="btn ghost">Back to the booth</button>
+  <a class="btn" id="srt" download="captions.srt">Download captions</a>
   <a class="btn main" id="mp4" download="demo.mp4">Download video</a></div>
 </form></dialog>
 
 <script type="module">
 const $ = id => document.getElementById(id)
 const video = $('video'), booth = $('booth'), lyrics = $('lyrics'), ball = $('ball'), voice = new Audio()
-const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 let project, spans = [], lineEls = [], shownLine = -1, spots = [], chosen = 0, session = null
 
 async function api(path, options) {
@@ -199,6 +220,7 @@ async function open() {
   halt()
   $('setup').hidden = !!id
   booth.hidden = !id
+  document.body.classList.toggle('in-booth', !!id)
   if (!id) return video.removeAttribute('src')
   try { show(await api(`/api/projects/${id}`)) }
   catch (error) { location.hash = ''; say($('setupNote'), error.message, true); return }
@@ -220,7 +242,7 @@ function show(next) {
   shownLine = -1
   draw(video.currentTime)
   const rushed = project.lines.findIndex(line => line.too_fast)
-  say($('note'), rushed < 0 ? 'Headphones on, then hit Record. Space starts and stops.'
+  say($('note'), rushed < 0 ? 'Put headphones on, then press Record. Space starts and stops.'
     : `Line ${rushed + 1} has too many words for its time. Cut a few, or the voice will sound rushed.`, rushed >= 0)
 }
 const clamp = n => Math.max(0, Math.min(1, n))
@@ -244,15 +266,14 @@ function draw(t) {
   if (!from) return
   const to = after?.line === current ? spots[at + 1] : from
   const p = t < word.start ? 0 : clamp((t - word.start) / ((after?.line === current ? after.start : word.end) - word.start))
-  const hop = calm ? 0 : Math.sin(Math.PI * p) * 24
-  ball.style.transform = `translate(${from.x + (to.x - from.x) * p}px, ${from.y + (to.y - from.y) * p - hop}px)`
+  ball.style.transform = `translate(${from.x + (to.x - from.x) * p}px, ${from.y + (to.y - from.y) * p}px)`
 }
 function measure() {
   const box = lyrics.getBoundingClientRect()
   spots = spans.map(span => {
     if (!span.parentElement.classList.contains('now')) return null
     const r = span.getBoundingClientRect()
-    return { x: r.left - box.left + r.width / 2, y: r.top - box.top - 8 }
+    return { x: r.left - box.left + r.width / 2, y: r.bottom - box.top + 6 }
   })
 }
 addEventListener('resize', () => { measure(); draw(video.currentTime) })
@@ -374,7 +395,7 @@ async function play(withVoice) {
 video.addEventListener('ended', () => { if (booth.dataset.mode === 'play') halt() })
 function listTakes() {
   $('takes').replaceChildren(...project.takes.map((_, i) => {
-    const button = Object.assign(document.createElement('button'), { className: 'btn', textContent: `Take ${i + 1}` })
+    const button = Object.assign(document.createElement('button'), { className: 'btn', textContent: `Take ${i + 1}${project.takes[i].ai ? ' (AI voice)' : ''}` })
     button.setAttribute('aria-pressed', i + 1 === chosen)
     button.onclick = () => { if (chosen !== i + 1) halt(); chosen = i + 1; listTakes(); play(true) }
     return button
@@ -383,6 +404,18 @@ function listTakes() {
 }
 
 $('rec').onclick = toggle
+$('ai').onclick = async () => {
+  halt()
+  $('ai').disabled = true
+  say($('note'), 'The AI voice is reading your script. This takes up to a minute…')
+  try {
+    project.takes.push(await api(`/api/projects/${project.id}/voice`, { method: 'POST' }))
+    chosen = project.takes.length
+    listTakes()
+    say($('note'), `The AI voice is saved as take ${chosen}. Play it back, or record your own.`)
+  } catch (error) { say($('note'), error.message, true) }
+  $('ai').disabled = false
+}
 $('rehearse').onclick = () => { chosen && voice.pause(); play(false) }
 $('fresh').onclick = () => { location.hash = '' }
 $('edit').onclick = () => { halt(); $('script').value = project.script; say($('editNote')); $('editor').showModal() }

@@ -65,3 +65,38 @@ async def mix(video: Path, audio: Path, offset: float, seconds: float, srt: Path
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(partial),
     )  # fmt: skip
     partial.replace(out)
+
+
+async def sound_seconds(path: Path) -> float:
+    out = await run(
+        "ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)
+    )
+    try:
+        return float(out)
+    except ValueError as error:
+        raise MediaError("That sound file can't be read.") from error
+
+
+MAX_SPEED = 1.3  # faster than this and a voice sounds rushed
+
+
+async def lay_voice(clips: list[tuple[Path, float, float]], seconds: float, out: Path) -> None:
+    """One sound file as long as the video. Each clip is (file, when it starts, room it has).
+
+    A clip longer than its room is sped up a little so it doesn't talk over the next one.
+    """
+    # Input 0 is silence as long as the video, so the result always starts at 0:00 and ends on time.
+    inputs = ["-f", "lavfi", "-t", f"{seconds:.3f}", "-i", "anullsrc=r=48000:cl=mono"]
+    filters = []
+    for n, (clip, start, room) in enumerate(clips, 1):
+        speed = min(MAX_SPEED, max(1.0, await sound_seconds(clip) / max(room, 0.1)))
+        inputs += ["-i", str(clip)]
+        filters.append(
+            f"[{n}:a]aresample=48000,atempo={speed:.3f},adelay={round(start * 1000)}:all=1[a{n}]"
+        )
+    mixed = "[0:a]" + "".join(f"[a{n}]" for n in range(1, len(clips) + 1))
+    await run(
+        "ffmpeg", "-nostdin", "-y", "-v", "error", *inputs, "-filter_complex",
+        ";".join(filters) + f";{mixed}amix=inputs={len(clips) + 1}:duration=first:normalize=0[out]",
+        "-map", "[out]", "-ac", "1", "-c:a", "pcm_s16le", str(out),
+    )  # fmt: skip

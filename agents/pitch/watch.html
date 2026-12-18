@@ -5,53 +5,79 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>{{title}} · Pitch Crew</title>
+<link rel="icon" href="data:,">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&display=swap">
 <style>
 :root {
-  --blue: #1f1ad6; --deep: #130f9c; --ink: #07063d; --white: #fffef5; --sung: #ffe500;
-  --line: rgb(255 254 245 / .28); --ease: cubic-bezier(.2, .8, .2, 1);
+  --bg: #14161a; --panel: #1b1e24; --raised: #262a32; --hover: #2f343e; --line: #30353f;
+  --text: #f1f2f4; --dim: #a0a6b1; --faint: #636a76; --rec: #ef4a3f; --bad: #ff9389; --focus: #8ab4ff;
 }
 * { box-sizing: border-box; margin: 0 }
+[hidden] { display: none !important }
 body {
-  min-height: 100dvh; background: var(--blue); color: var(--white);
-  font: 500 17px/1.5 "Familjen Grotesk", "Avenir Next", "Segoe UI", sans-serif;
+  min-height: 100dvh; background: var(--bg); color: var(--text);
+  font: 400 16px/1.5 "Instrument Sans", "Helvetica Neue", "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums;
 }
-:focus-visible { outline: 3px solid var(--sung); outline-offset: 3px }
-main { max-width: 1040px; margin: auto; padding: clamp(20px, 4vh, 44px) clamp(16px, 4vw, 32px) 56px; display: grid; gap: 28px }
+button, textarea { font: inherit; color: inherit }
+a { color: inherit; text-underline-offset: 3px }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px }
+h1 { font-size: clamp(30px, 4vw, 42px); font-weight: 600; line-height: 1.1; letter-spacing: -.02em; text-wrap: balance }
+h2 { font-size: 18px; font-weight: 600 }
+.lede { color: var(--dim); font-size: 18px; max-width: 54ch }
+.bar { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 24px; border-bottom: 1px solid var(--line) }
+.mark { font-weight: 600; text-decoration: none; letter-spacing: -.01em }
+.where { color: var(--dim) }
+.where::before { content: "/"; margin: 0 10px 0 2px; color: var(--faint) }
+.grow { flex: 1 }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; max-width: 100%; min-height: 40px;
+  padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised);
+  font-weight: 500; font-size: 15px; text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.btn:hover { background: var(--hover) }
+.btn.main { background: var(--text); border-color: var(--text); color: var(--bg); font-weight: 600 }
+.btn.main:hover { background: #fff }
+.btn.ghost { background: none; border-color: transparent; color: var(--dim) }
+.btn.ghost:hover { background: var(--raised); color: var(--text) }
+.btn:disabled { opacity: .45; cursor: not-allowed }
+.note { min-height: 1.5em; color: var(--dim); font-size: 15px }
+.note.bad { color: var(--bad) }
+textarea {
+  width: 100%; padding: 14px 16px; resize: vertical; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--panel); line-height: 1.5;
+}
+textarea::placeholder { color: var(--faint) }
+textarea:focus-visible { outline: none; border-color: var(--focus) }
+video { background: #000 }
+@media (pointer: coarse) { .btn { min-height: 44px } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
+
+main { display: grid; gap: 20px; max-width: 960px; margin: 0 auto; padding: 32px 24px 56px }
 main > * { min-width: 0 }
 h1, li, footer { overflow-wrap: anywhere }
-header { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; font-weight: 700 }
-header span:last-child { font-weight: 500; opacity: .8; text-align: right }
-video { display: block; width: 100%; aspect-ratio: 20 / 11; background: var(--ink); border-radius: 14px }
-video::cue { font: 700 1em "Familjen Grotesk", "Avenir Next", sans-serif; color: #fffef5; background: rgb(7 6 61 / .82) }
-h1 { font-size: clamp(30px, 5.2vw, 60px); line-height: 1; letter-spacing: -.03em; text-wrap: balance }
-.row { display: flex; flex-wrap: wrap; gap: 12px }
-.btn {
-  display: inline-flex; align-items: center; min-height: 48px; padding: 0 22px; border-radius: 8px;
-  font-weight: 700; color: inherit; text-decoration: none; background: var(--deep);
-  transition: background .15s, transform .15s var(--ease);
-}
-.btn:hover { background: var(--ink) }
-.btn:active { transform: scale(.97) }
-.btn.main { background: var(--sung); color: var(--ink) }
-.btn.main:hover { background: var(--white) }
-section { display: grid; gap: 14px; padding-top: 24px; border-top: 2px solid var(--line) }
-h2 { font-size: 15px; letter-spacing: .08em; text-transform: uppercase; opacity: .8 }
-ol { display: grid; gap: 10px; padding: 0; list-style: none; counter-reset: line; max-width: 62ch }
-li { display: grid; grid-template-columns: 2.2em 1fr; font-size: clamp(19px, 2.4vw, 24px); line-height: 1.3; counter-increment: line }
-li::before { content: counter(line); color: var(--sung); font-weight: 700 }
-footer { opacity: .75; font-size: 15px; max-width: 62ch }
-@media (prefers-reduced-motion: reduce) { .btn { transition: none } }
+main video { display: block; width: 100%; aspect-ratio: 20 / 11; border-radius: 10px; order: -1 }
+video::cue { font: 600 1em "Instrument Sans", "Helvetica Neue", sans-serif; color: #f1f2f4; background: rgb(20 22 26 / .82) }
+h1 { font-size: clamp(24px, 3.4vw, 32px) }
+.facts { color: var(--dim); margin-top: -12px }
+.row { display: flex; flex-wrap: wrap; gap: 8px }
+section { display: grid; gap: 12px; margin-top: 12px; padding-top: 24px; border-top: 1px solid var(--line) }
+ol { display: grid; gap: 8px; padding: 0; list-style: none; counter-reset: line; max-width: 62ch }
+li { display: grid; grid-template-columns: 2em 1fr; font-size: 17px; line-height: 1.45; counter-increment: line }
+li::before { content: counter(line); color: var(--faint) }
+footer { color: var(--dim); font-size: 14px; max-width: 62ch }
 </style>
 </head>
 <body>
+<header class="bar"><span class="mark">Pitch Crew</span></header>
 <main>
-  <header><span>Pitch Crew</span><span>{{seconds}} seconds · {{sound}}</span></header>
+  <h1>{{title}}</h1>
+  <p class="facts">{{seconds}} seconds. {{sound}}.</p>
   <video controls playsinline preload="metadata" src="/v/{{id}}/video.mp4">
     <track default kind="captions" srclang="en" label="English" src="/v/{{id}}/captions.vtt">
   </video>
-  <h1>{{title}}</h1>
   <div class="row">
     <a class="btn main" href="/v/{{id}}/video.mp4?download">Download video</a>
     <a class="btn" href="/v/{{id}}/captions.srt">Download captions</a>

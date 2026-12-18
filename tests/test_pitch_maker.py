@@ -49,6 +49,11 @@ def clip(out, seconds, size="320x176"):
     )  # fmt: skip
 
 
+def beep(out):
+    tone = ["-f", "lavfi", "-i", "sine=f=440:d=0.5", "-f", "wav", str(out)]
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *tone], check=True, stdin=subprocess.DEVNULL)
+
+
 def drive(tmp_path, answers, steps, runware=None):
     runware = runware or FakeRunware()
     asked = []
@@ -160,6 +165,13 @@ def test_runware_client_polls_until_ready_and_reports_errors(tmp_path):
         seen.append(task)
         if task.get("positivePrompt") == "bad":
             return web.json_response({"errors": [{"message": "not allowed"}]}, status=400)
+        if task["taskType"] == "audioInference":
+            spoken = {
+                "taskUUID": task["taskUUID"],
+                "cost": 0.001,
+                "audioURL": str(request.url / "v"),
+            }
+            return web.json_response({"data": [spoken]})
         done = {"taskUUID": task["taskUUID"], "cost": 0.09, "videoURL": str(request.url / "v")}
         waiting = {"taskUUID": task["taskUUID"], "status": "processing"}
         ready = [t["taskType"] for t in seen].count("getResponse") == 2
@@ -178,9 +190,66 @@ def test_runware_client_polls_until_ready_and_reports_errors(tmp_path):
             cost = await runware.film("p", tmp_path / "s.jpg", 3, tmp_path / "c.mp4")
             with pytest.raises(MediaError, match="not allowed"):
                 await runware.film("bad", tmp_path / "s.jpg", 3, tmp_path / "d.mp4")
-            return cost
+            said = await runware.speak("Hello there.", tmp_path / "line.mp3")
+            return cost, said
 
-    assert asyncio.run(go()) == 0.09
+    assert asyncio.run(go()) == (0.09, 0.001)
+    assert seen[-1]["speech"] == {"text": "Hello there."}  # the request Director's code builds
     assert (tmp_path / "c.mp4").read_bytes() == b"video"
     assert seen[0]["inputs"]["frameImages"][0]["image"].startswith("data:image/jpeg;base64,")
     assert [t["taskType"] for t in seen[:3]] == ["videoInference", "getResponse", "getResponse"]
+
+
+def test_ai_voice_starts_each_line_when_its_words_light_up(tmp_path):
+    clip(tmp_path / "demo.mp4", 5)
+
+    class Voice(FakeRunware):
+        async def speak(self, text, out):
+            beep(out)
+            return 0.01
+
+    async def steps(client):
+        form = {"script": "0:01 One.\n0:03 Two.", "video": (tmp_path / "demo.mp4").open("rb")}
+        made = await (await client.post("/api/projects", data=form)).json()
+        url = f"/api/projects/{made['id']}"
+        take = await (await client.post(f"{url}/voice")).json()
+        assert take == {"file": "take-1.wav", "offset": 0.0, "ai": True, "cost": 0.02}
+        assert (await client.post(f"{url}/export", json={"take": 1})).status == 200
+        return made["id"]
+
+    project, _, _ = drive(tmp_path, [], steps, Voice())
+    heard = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(tmp_path / project / "take-1.wav"),
+         "-f", "s16le", "-ac", "1", "-ar", "1000", "-"], check=True, capture_output=True,
+    ).stdout  # fmt: skip
+    loud = [abs(int.from_bytes(heard[n : n + 2], "little", signed=True)) > 1000
+            for n in range(0, len(heard), 2)]  # fmt: skip
+    assert len(loud) == pytest.approx(5000, abs=50)
+    for start, end, sound in [(0, 950, False), (1050, 1450, True), (1600, 2950, False),
+                              (3050, 3450, True), (3600, 4950, False)]:  # fmt: skip
+        assert any(loud[start:end]) == sound, (start, end)
+    assert not list((tmp_path / project).glob("spoken-*"))
+
+
+def test_repo_facts_come_from_the_readme_and_the_code_but_not_from_guesses(monkeypatch):
+    from types import SimpleNamespace
+
+    from agents.pitch import repo
+
+    async def readme(url):
+        return "Scout picks the cheapest tested agent." if url.endswith("/acme/scout") else None
+
+    brief = SimpleNamespace(
+        components=["scout: recommends an agent"], features=[], claims=[], tech_stack=[],
+        sponsors=[], user_flow="The system runs verification.", problem="Buyers guess.",
+    )  # fmt: skip
+    monkeypatch.setattr(repo, "readme", readme)
+    monkeypatch.setattr(repo, "inspect_codebase", lambda url: brief)
+
+    told = asyncio.run(repo.with_repo("Make it for https://github.com/acme/scout."))
+    assert "What github.com/acme/scout says about itself:\nScout picks the cheapest" in told
+    assert "Parts: scout: recommends an agent" in told and "verification" not in told
+    assert asyncio.run(repo.with_repo("no link here")) == "no link here"
+    assert (
+        asyncio.run(repo.with_repo("see github.com/acme/private")) == "see github.com/acme/private"
+    )
