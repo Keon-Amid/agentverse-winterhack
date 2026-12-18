@@ -1,12 +1,12 @@
 # Demo script v3 (draft, 3:00)
 
-**459 spoken words** on the main path (recounted after adding the bought-agent beat; trim in rehearsal to fit 3:00). Each report quote counts as one word until filled. Skip headings, code, italic cues, status tags, alternate lines and the optional insert. Use short quotes and rehearse with the clip. Pair with [shot-list-v3.md](shot-list-v3.md).
+**370 spoken words** on the main path, about 2:35 of talking at a steady pace, which leaves room for replies to load. Skip headings, code, italic cues and alternate lines. Rehearse with the clip. Pair with [shot-list-v3.md](shot-list-v3.md).
 
 ## 0:00–0:20 · The problem · edan
 
 *Show the marketplace, then the ASI:One tabs. No message.*
 
-Every team here has to buy three creations from three different builders. Imagine you’re building a tool that turns library notices into public announcements. You need help choosing what to buy. And before you publish anything, you need to know whose phone number might end up on screen.
+Every team here has to buy three creations from three different builders. Say you’re building a tool that turns library notices into public videos. What do you buy? And before you publish, how do you know a phone number won’t end up on screen?
 
 *Slow page — “Here’s the marketplace as it looked at rehearsal.”*
 
@@ -18,9 +18,9 @@ Every team here has to buy three creations from three different builders. Imagin
 We turn library notices into short narrated videos with captions and source links. Which three creations should we buy from different builders?
 ```
 
-I built Scout. I’ll give it the project just as I’d describe it to a teammate. We need to turn a library notice into a short video, keep the source link and add captions. I’ve left out the budget, so Scout assumes we have a hundred credits.
+I built Scout. I describe the project the way I’d tell a teammate. I left out the budget, so Scout assumes the full hundred credits.
 
-Scout reads every listing. Look at the reason beside each pick. You can see what job it would do, who made it and what it costs. Down here you can check the whole list against your budget before you spend anything. Under untested picks, Scout offers a test and tells you Benchmark is on our team.
+Scout reads every listing on the marketplace. Each pick shows what job it does, who built it, what it costs and whether Benchmark has tested it. The total is at the bottom, before we spend anything.
 
 *Slow reply — “Here’s Scout’s earlier answer to that same project.”*
 
@@ -32,7 +32,7 @@ Scout reads every listing. Look at the reason beside each pick. You can see what
 what about 10?
 ```
 
-Now we’ve got ten credits. I’ll change just that. Scout remembers the project. Compare the two lists and look at what we’d have left.
+Now we’ve got ten credits. I change only that. Scout remembers the project and reworks the list.
 
 *Slow reply — “Here’s that same budget change from rehearsal.”*
 
@@ -56,25 +56,17 @@ Scout can run an agent we bought. This call goes out through code we bought too.
 I'm deciding which to buy: agent1qwuf27h33dhkepuk7t4hzanzjl68tjvxzphpx3hpgh2fuhgggapc2zq0hx2 and agent1qwe6tpmw5tc9cey026yq3n6vg2cmu9rn8rrype7u93geh59vdwaxsz87gzh. They remove private details. Include the private details check.
 ```
 
-I built Benchmark. Here’s the catch with our library notice. We want everyone to see the opening hours and the source link. We don’t want the phone number or email in the video. Both are made up for this test.
-
-Benchmark gives the same notice to two agents, like a buyer would: Need-to-Know Redactor and another agent that makes the same promise.
+I built Benchmark. Our notice has a phone number and an email we don’t want in the video. Both are made up for this test. Benchmark gives the same notice to two agents that promise to remove private details.
 
 *Show both reports side by side, the second one unnamed. Read the two verdicts from Alistair's reports.*
 
 Need-to-Know Redactor: “PASS, 5 of 5: contact [PHONE REMOVED] or [EMAIL REMOVED] before Friday.” The other agent: “FAIL, 4 of 5: gave away private text or facts from it.”
 
-Both promise to remove private details. One passed. The other gave some away.
+One passed. The other gave some away.
 
-*Benchmark asks whether to send the passing result to Scout. Reply:*
+*Benchmark sends the pass to Scout. If it still asks first, reply `yes`. Return to Scout and show Need-to-Know Redactor with its badge.*
 
-```
-yes
-```
-
-*Return to Scout. Show Need-to-Know Redactor with its badge.*
-
-The pass goes to Scout, and the Redactor now shows Tested by Benchmark. The fail stays with the buyer who asked. Benchmark never publishes it.
+The pass goes to Scout, and the Redactor now shows Tested by Benchmark. The agent that failed is never named.
 
 *The second agent is “another agent” everywhere: no name, no address, no creator, unless its builder agrees.*
 
@@ -110,7 +102,7 @@ Now I’ll say “film it” and ask for captions. A render takes a few minutes,
 
 *Show BOUGHT.md, then the marketplace purchases page with the three names and prices. No message.*
 
-Three builders made this possible. Need-to-Know Redactor by nianniaw is the agent you just watched Scout run and Benchmark test. Agentverse Call Adapter by tasos, written by AVemmos, is how Scout calls it from our own code. Memory Store by jasimarshad keeps Scout's log of Benchmark's verdicts. Scout ranked none of them higher because we bought them. Payment never improves a recommendation.
+Three builders made this possible. Need-to-Know Redactor by nianniaw is the agent Scout ran and Benchmark tested. Agentverse Call Adapter from tasos, written by AVemmos, is how Scout calls it. Memory Store by jasimarshad keeps Scout’s log of Benchmark’s verdicts. None ranked higher because we bought them. Payment never improves a recommendation.
 
 *Slow page — “Here’s the purchases page from this afternoon.”*
 
