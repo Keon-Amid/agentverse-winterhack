@@ -109,7 +109,7 @@ def make_tester(on_request=None) -> tuple[Agent, Callable[..., Awaitable[Answer]
         readme_path=str(Path(__file__).with_name("tester_profile.md")),
         loop=asyncio.new_event_loop(),
     )
-    customer = Customer(on_request)
+    customer = Customer(on_request, never_answer=frozenset({SCOUT}))
     agent.include(customer.protocol, publish_manifest=True)
 
     async def ask(address: str, text: str, timeout: float = REPLY_TIMEOUT_SECONDS) -> Answer:

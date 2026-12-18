@@ -42,11 +42,15 @@ OnRequest = Callable[[Context, str, str], Awaitable[None]]
 class Customer:
     """Sends a chat message to an agent and waits for that agent's answer.
 
-    Messages that start a new conversation with us go to `on_request(ctx, sender, text)`.
+    Messages that start a new conversation with us go to `on_request(ctx, sender, text)`, except
+    from `never_answer`: agents we only send things to, which could otherwise chat with us forever.
     """
 
-    def __init__(self, on_request: OnRequest | None = None):
+    def __init__(
+        self, on_request: OnRequest | None = None, never_answer: frozenset[str] = frozenset()
+    ):
         self._on_request = on_request
+        self._never_answer = never_answer
         self._started: set[UUID] = set()
         self._waiting: dict[tuple[str, UUID], asyncio.Queue[ChatMessage]] = {}
         self._acknowledged: set[tuple[str, UUID]] = set()
@@ -91,7 +95,9 @@ class Customer:
         key = (sender, ctx.session)
         if key in self._waiting:
             self._waiting[key].put_nowait(msg)
-        elif ctx.session in self._started or any(sender == who for who, _ in self._waiting):
+        elif (sender in self._never_answer or ctx.session in self._started) or any(
+            sender == who for who, _ in self._waiting
+        ):
             # Never answer an agent we are testing, or the two of us could talk forever.
             ctx.logger.warning(f"Ignored a late or stray message from {sender}")
         elif self._on_request and (text := _text(msg).strip()):

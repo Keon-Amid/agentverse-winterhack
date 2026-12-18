@@ -28,9 +28,9 @@ def settle_quickly(monkeypatch):
     monkeypatch.setattr(customer_module, "SETTLE_SECONDS", 0.02)
 
 
-def ask(on_send, delivery=DeliveryStatus.DELIVERED, timeout=0.05, on_request=None):
+def ask(on_send, delivery=DeliveryStatus.DELIVERED, timeout=0.05, on_request=None, never=()):
     """Runs one test against a fake agent. `on_send(hear, session)` plays that agent's part."""
-    customer = Customer(on_request)
+    customer = Customer(on_request, frozenset(never))
     handlers = {
         **customer.protocol.signed_message_handlers,
         **customer.protocol.unsigned_message_handlers,
@@ -147,3 +147,16 @@ def test_undelivered_message_does_not_wait():
 def test_rejects_something_that_is_not_an_address():
     with pytest.raises(argparse.ArgumentTypeError):
         agent_address("my cool agent")
+
+
+def test_never_starts_a_conversation_with_scout():
+    requests = []
+
+    async def on_request(ctx, sender, text):
+        requests.append(sender)
+
+    async def agent(hear):
+        await hear(chat_reply("What is your budget?"), sender="agent1scout", session=uuid4())
+
+    ask(agent, on_request=on_request, never=["agent1scout"])
+    assert requests == []
