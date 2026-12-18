@@ -76,6 +76,8 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; max-widt
 #length input:checked + span { border-color: var(--text); color: var(--text); background: var(--raised) }
 #length input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px }
 #send { margin-left: auto }
+#product { display: flex; gap: 10px; align-items: flex-start; padding: 0 12px 4px; color: var(--dim); font-size: 14px; cursor: pointer }
+#product input { margin-top: 3px; accent-color: var(--text) }
 #said { color: var(--dim) }
 #next { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line) }
 #next .btn { min-height: 44px }
@@ -130,6 +132,7 @@ div.frame { border: 1px dashed var(--line) }
     <p id="said" role="status" hidden></p>
     <form id="ask" class="composer">
       <textarea id="text" maxlength="4000" aria-label="Your message" placeholder="What does it do, who is it for, and why should they care?"></textarea>
+      <label id="product"><input type="checkbox" name="product" checked><span>Film the real product. With a GitHub link, this starts the project on this Mac and records the screen.</span></label>
       <div class="row">
         <fieldset id="length">
           <legend>How long should it be?</legend>
@@ -169,6 +172,9 @@ const tell = (text = '', bad = false) => { $('note').textContent = text; $('note
 async function work(message, job) {
   if (busy) return false
   busy = true; tell(message); lock()
+  const watch = setInterval(async () => {
+    try { const { doing } = await (await fetch('/api/progress')).json(); if (busy && doing) tell(doing) } catch {}
+  }, 1500)
   let ok = true
   try { draft = await job(); location.hash = draft.id; tell() }
   catch (error) {
@@ -177,7 +183,7 @@ async function work(message, job) {
     if (draft) try { draft = await api('/api/drafts/' + draft.id) } catch {}
     tell(error.message, true)
   }
-  busy = false; show(); return ok
+  clearInterval(watch); busy = false; show(); return ok
 }
 function lock() {
   document.body.classList.toggle('busy', busy)
@@ -190,14 +196,14 @@ function scene(s, index, start) {
     : s.still ? make('img', { className: 'frame', src: s.still, alt: s.picture }) : make('div', { className: 'frame', title: s.picture })
   let swap
   if (s.own) {
-    swap = make('button', { className: 'swap', type: 'button', textContent: 'Use the drawn scene instead' })
+    swap = make('button', { className: 'swap', type: 'button', textContent: 'Use a drawn scene instead' })
     swap.onclick = () => work('Switching back…', () => api(path, { method: 'DELETE' }))
   } else {
     const file = make('input', { type: 'file', accept: '.mp4,.mov,.m4v,.webm' })
     file.onchange = () => file.files[0] && work('Adding your recording…', () => api(`${path}?name=${encodeURIComponent(file.files[0].name)}`, { method: 'PUT', body: file.files[0] }))
     swap = make('label', { className: 'swap' }, 'Use my own recording', file)
   }
-  const meta = make('div', { className: 'meta' }, make('span', { textContent: `Scene ${index + 1}${s.own ? ', your recording' : ''}` }),
+  const meta = make('div', { className: 'meta' }, make('span', { textContent: `Scene ${index + 1}${s.product ? ', the real product' : s.own ? ', your recording' : ''}` }),
     make('span', { textContent: `${clock(start)} to ${clock(start + s.seconds)}` }))
   return make('li', {}, frame, meta, make('p', { className: 'say', textContent: s.say }), swap)
 }
@@ -212,7 +218,7 @@ function show() {
     $('text').placeholder = 'What should change? "Open with the problem", "set scene 2 at night"'
     $('send').textContent = 'Change it'; $('send').classList.remove('main')
     $('length').firstElementChild.textContent = `Length: ${clock(draft.seconds)}. Pick another to rewrite it.`
-    $('board').hidden = $('fresh').hidden = false; $('intro').hidden = true
+    $('board').hidden = $('fresh').hidden = false; $('intro').hidden = $('product').hidden = true
     const blank = draft.scenes.some(s => !s.still && !s.own)
     $('next').hidden = !blank && !!draft.film
     $('draw').hidden = !blank
@@ -236,13 +242,19 @@ $('ask').onsubmit = async event => {
   const seconds = +new FormData($('ask')).get('seconds'), longer = resized(seconds)
   const text = $('text').value.trim() || (longer ? `Make it about ${spoken(seconds)} long.` : '')
   if (!text) return tell(draft ? 'Say what should change, or pick a new length.' : 'Tell us what you built first.', true)
-  const wait = !draft || longer ? `Writing and drawing a ${spoken(seconds)} video. This takes about ${seconds > 60 ? 'two minutes' : 'half a minute'}…` : 'Making that change…'
-  if (await work(wait, () => post(draft ? `/api/drafts/${draft.id}/chat` : '/api/drafts', { text, seconds }))) $('text').value = ''
+  const wait = !draft || longer ? `Writing and drawing a ${spoken(seconds)} video. This takes ${seconds > 60 ? 'a few minutes' : 'about a minute'}…` : 'Making that change…'
+  if (await work(wait, () => post(draft ? `/api/drafts/${draft.id}/chat` : '/api/drafts', { text, seconds, product: $('product').firstElementChild.checked }))) $('text').value = ''
 }
 $('text').addEventListener('keydown', event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) $('ask').requestSubmit() })
 $('draw').onclick = () => work('Drawing your scenes…', () => post(`/api/drafts/${draft.id}/draw`))
 $('shoot').onclick = () => work(`Filming ${draft.scenes.length} scenes. Keep this page open…`, () => post(`/api/drafts/${draft.id}/film`))
 $('fresh').onclick = () => { location.hash = ''; location.reload() }
+// Coming from the chat: open with what they told Pitch Crew there already filled in.
+const begun = new URLSearchParams(location.search).get('start')
+if (begun && location.hash.length < 2) api('/api/starts/' + encodeURIComponent(begun))
+  .then(start => { $('text').value = start.text; $('text').focus() }, error => tell(error.message, true))
+// The real product can only be filmed on the computer Pitch Crew runs on.
+if (!['127.0.0.1', 'localhost'].includes(location.hostname)) { $('product').firstElementChild.checked = false; $('product').style.display = 'none' }
 if (location.hash.length > 1) work('Opening your draft…', () => api('/api/drafts/' + location.hash.slice(1)))
 </script>
 </body>

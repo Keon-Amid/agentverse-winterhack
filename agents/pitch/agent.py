@@ -191,6 +191,18 @@ ReadRepo = Callable[[str], Awaitable[str | None]]
 Film = Callable[[list[dict], list[dict]], Awaitable[str]]
 
 
+# With a public studio page, the chat is only the way in: Keon prefers the page to the chat.
+MAX_DOOR_REPLIES = 6
+DOOR = (
+    "I'm Pitch Crew. I turn what you built into a demo video, from 15 seconds to 3 minutes.\n\n"
+    "**Open your studio:** {link}\n\n"
+    "{next} There you see every scene as a picture, change what you don't like, film it, and add "
+    "captions and your own voice or webcam."
+)
+DOOR_FILLED = "What you told me is already filled in. Pick a length and press **Write the scenes**."
+DOOR_EMPTY = "Tell it what you built and who it's for, or paste your public GitHub link."
+
+
 @dataclass
 class Later:
     """Two replies: one to send now, and one that takes minutes to be ready."""
@@ -216,7 +228,12 @@ class Desk:
         clock: Callable[[], float] = time.monotonic,
         read_repo: ReadRepo | None = None,
         film: Film | None = None,
+        open_door: Callable[[str], str] | None = None,
     ):
+        # Saves what the customer said and returns its id. Given only when the studio is public;
+        # then every reply is a link to it and nothing below is used.
+        self._open_door = open_door if public_url else None
+        self._doors: dict[str, int] = {}
         self._write_scenes = write_scenes
         try:
             self._sets_length = "seconds" in inspect.signature(write_scenes).parameters
@@ -234,6 +251,8 @@ class Desk:
         self._recent: deque[float] = deque()
 
     async def answer(self, chat: str, text: str) -> str | Later | None:
+        if self._open_door:
+            return self._door(chat, " ".join(MENTION.sub(" ", text).split()))
         if chat in self._busy:
             return WORKING
         self._busy.add(chat)
@@ -245,6 +264,18 @@ class Desk:
             return "I can't write that right now. Please try again in a minute."
         finally:
             self._busy.discard(chat)
+
+    def _door(self, chat: str, text: str) -> str | None:
+        """Send the customer to the studio page, where the whole job is done."""
+        self._doors[chat] = self._doors.get(chat, 0) + 1
+        if self._doors[chat] > MAX_DOOR_REPLIES:
+            return None  # two agents could send each other links forever
+        word = text.strip(" .!?*").lower()
+        told = REPO.search(text) or (len(text.split()) >= MIN_WORDS and not GREETING.match(word))
+        if told and len(text) <= MAX_MESSAGE:
+            link = f"{self._public_url}/make?start={self._open_door(text)}"
+            return DOOR.format(link=link, next=DOOR_FILLED)
+        return DOOR.format(link=f"{self._public_url}/make", next=DOOR_EMPTY)
 
     async def _answer(self, chat: str, text: str) -> str | Later | None:
         state = self._chats.setdefault(chat, _fresh())
@@ -571,6 +602,7 @@ def serve():
     from agents.common import chat_reply  # also loads .env
     from agents.pitch import repo
     from agents.pitch.maker import ask_patiently, write_scenes
+    from agents.pitch.public import save_start
     from agents.pitch.studio import save_draft
 
     seed = os.environ.get("AGENT_SEED")
@@ -597,6 +629,7 @@ def serve():
         MEMORY,
         read_repo=repo.read,
         film=studio_film(video_url, save_draft) if video_url else None,
+        open_door=save_start,
     )
     chat = Protocol(spec=chat_protocol_spec)
     replies: set[asyncio.Task] = set()

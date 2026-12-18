@@ -53,17 +53,47 @@ async def read(url: str) -> str | None:
     return f"{about}\n\nFound in the code:\n{code}" if code else about
 
 
+SITE = re.compile(r"https?://[^\s<>\"')]+", re.IGNORECASE)
+
+
+def clone(url: str, folder: str) -> None:
+    """Fetch a repo with this computer's own GitHub sign-in. Blocking."""
+    subprocess.run(
+        ["git", "clone", "--depth", "1", "--quiet", url, folder],
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        timeout=45,
+        check=True,
+    )
+
+
+async def film_product(text: str, folder: Path, log) -> dict | None:
+    """Record the real product named in the message: a GitHub repo to start, or a page to open.
+
+    Starting a repo runs its code on this computer, so only the page on this computer may call
+    this, never the chat agent. None if the message names nothing we can open.
+    """
+    from agents.pitch import tour  # Chrome and npm are only needed when this is used
+
+    if link := LINK.search(text):
+        name = f"{link[1]}/{link[2].removesuffix('.git').rstrip('.')}"
+        with TemporaryDirectory() as checkout:
+            log(f"Getting github.com/{name}…")
+            try:
+                await asyncio.to_thread(clone, f"https://github.com/{name}", checkout)
+            except (OSError, subprocess.SubprocessError) as error:
+                raise tour.TourError(f"I couldn't get github.com/{name}.") from error
+            return await tour.film_repo(Path(checkout), folder, log=log)
+    if site := SITE.search(text):
+        return await tour.record(site[0].rstrip(".,;"), folder, log=log)
+    return None
+
+
 def _signed_in(url: str) -> str:
     """Read a repo with this computer's own GitHub sign-in. Blocking."""
     with TemporaryDirectory() as folder:
-        subprocess.run(
-            ["git", "clone", "--depth", "1", "--quiet", url, folder],
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=45,
-            check=True,
-        )
+        clone(url, folder)
         about = next(
             (f for f in sorted(Path(folder).glob("*")) if f.stem.lower() == "readme"), None
         )

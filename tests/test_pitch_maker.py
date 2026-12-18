@@ -439,3 +439,84 @@ def test_two_runware_accounts_share_the_work_and_one_covers_for_the_other(tmp_pa
     asyncio.run(go("broke", "spare"))
     assert {key for kind, key in used if kind == "getResponse"} == {"spare"}
     assert sum(key == "spare" for kind, key in used if kind == "imageInference") == 4
+
+
+THREE = ("Then it shows the result.", "A screen glows.")
+
+
+def test_scenes_about_how_it_works_show_the_real_product_recording(tmp_path):
+    said = []
+
+    async def tour(text, folder, log):
+        log("Recording the screen…")
+        said.append(text)
+        clip(folder / "own-aaaaaaaaaaaa.mp4", 20, "1280x704")
+        steps = [
+            {"at": 0.0, "did": "Opened the page", "text": "Nutcracker dashboard"},
+            {"at": 6.0, "did": 'Clicked "Run sweep"', "text": "3 secrets sealed"},
+        ]
+        return {"video": "own-aaaaaaaaaaaa.mp4", "seconds": 20.0, "title": "Nut", "steps": steps}
+
+    async def broken(text, folder, log):
+        raise RuntimeError("npm install failed.")
+
+    place = {f"show_{n}": "" for n in range(1, 7)} | {"show_2": "2", "show_3": "step 2"}
+
+    async def steps(client):
+        draft = await (await client.post("/api/drafts", json={"text": "x", "product": True})).json()
+        idle = await (await client.get("/api/progress")).json()
+        filmed = await (await client.post(f"/api/drafts/{draft['id']}/film")).json()
+        return draft, idle, filmed
+
+    async def go(tour, answers):
+        asked = []
+
+        async def ask(brief, data, schema):
+            asked.append(data)
+            return answers.pop(0)
+
+        runware = FakeRunware()
+        async with TestClient(TestServer(make_app(tmp_path, ask, runware, tour=tour))) as client:
+            return await steps(client), runware, asked
+
+    (draft, idle, filmed), runware, asked = asyncio.run(go(tour, [scenes(ONE, TWO, THREE), place]))
+    assert [s["product"] for s in draft["scenes"]] == [False, True, True] and idle == {"doing": ""}
+    assert draft["price"] == 0.12 and runware.drawn == [ONE[1]]  # only the drawn scene costs money
+    assert 'Clicked "Run sweep". On screen: 3 secrets sealed' in asked[0]["chat"][-1]["text"]
+    assert "2 of the scenes show the real product running." in draft["chat"][-1]["text"]
+    assert runware.filmed == [ONE[1]] and filmed["film"]
+    cuts = maker.product_cuts(
+        draft["scenes"], [None, 1, 1], {"steps": [{}, {"at": 6.0}], "seconds": 20}
+    )
+    assert cuts == [None, 6.0, 9.0]  # the second scene carries on where the first stopped
+
+    (draft, _, _), runware, _ = asyncio.run(go(broken, [scenes(ONE, TWO)]))
+    assert "couldn't film the real product" in draft["chat"][-1]["text"]
+    assert not any(s["product"] for s in draft["scenes"]) and len(runware.drawn) == 2
+
+
+def test_strangers_on_the_public_link_cannot_fill_the_disk_or_watch_the_owners_progress(tmp_path):
+    from aiohttp.test_utils import make_mocked_request
+
+    from agents.pitch.studio import STATUS, VISITOR_UPLOAD, plain_errors
+
+    outside = {"Cf-Connecting-Ip": "203.0.113.7"}
+
+    async def fine(_):
+        return web.Response(text="saved")
+
+    async def go():
+        big = {"Content-Length": str(VISITOR_UPLOAD + 1)}
+        theirs = make_mocked_request("POST", "/api/projects", headers={**outside, **big})
+        mine = make_mocked_request("POST", "/api/projects", headers=big)
+        uploads = (await plain_errors(theirs, fine)).status, (await plain_errors(mine, fine)).status
+        app = make_app(tmp_path, None, FakeRunware())
+        async with TestClient(TestServer(app)) as client:
+            app[STATUS].append("Getting github.com/keon/secret-project…")
+            seen = await (await client.get("/api/progress", headers=outside)).json()
+            own = await (await client.get("/api/progress")).json()
+        return uploads, seen, own
+
+    uploads, seen, own = asyncio.run(go())
+    assert uploads == (413, 200) and seen == {"doing": ""}
+    assert own == {"doing": "Getting github.com/keon/secret-project…"}

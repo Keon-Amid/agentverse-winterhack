@@ -5,6 +5,7 @@ Run: uv run python -m agents.pitch.studio
 
 import asyncio
 import json
+import logging
 import re
 import secrets
 from functools import partial
@@ -13,16 +14,19 @@ from pathlib import Path
 from aiohttp import ClientError, web
 from dotenv import load_dotenv
 
-from agents.pitch import maker, repo
-from agents.pitch.media import MediaError, lay_voice, mix, video_seconds
+from agents.pitch import maker, public, repo
+from agents.pitch.media import MediaError, lay_voice, mix, segment, video_seconds
 from agents.pitch.timing import as_json, time_script, to_srt
 from agents.scoring import AskModel, ScoringError
+
+logger = logging.getLogger(__name__)
 
 PAGE = Path(__file__).with_name("studio.html")
 MAKER_PAGE = Path(__file__).with_name("maker.html")
 DEFAULT_ROOT = Path("out/pitch")
 PORT = 8010
 MAX_UPLOAD = 1024**3
+VISITOR_UPLOAD = 200 * 1024**2
 VIDEO_TYPES = {".mp4", ".mov", ".webm", ".m4v"}
 AUDIO_TYPES = {
     "audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg", "audio/wav": "wav",
@@ -37,6 +41,8 @@ ROOT = web.AppKey("root", Path)
 ASK = web.AppKey("ask", object)
 RUNWARE = web.AppKey("runware", maker.Runware)
 READ = web.AppKey("read", object)
+TOUR = web.AppKey("tour", object)
+STATUS = web.AppKey("status", list)
 BUSY = web.AppKey("busy", set)
 
 
@@ -132,6 +138,8 @@ async def ai_voice(request: web.Request) -> web.Response:
     busy = request.app[BUSY]
     if path.name in busy:
         raise web.HTTPConflict(text="The AI voice is still reading. It takes about a minute.")
+    if public.is_visitor(request):
+        public.book_write(request.app[ROOT])  # the AI voice spends credits too
     busy.add(path.name)
     try:
         project = load(path)
@@ -254,6 +262,7 @@ class Draft:
             scenes.append({
                 "say": scene["say"], "picture": scene["picture"], "seconds": scene["seconds"],
                 "own": "own" in scene,
+                "product": bool(scene.get("product")) and "own" in scene,
                 "still": f"{base}/{scene['still']}" if "still" in scene else None,
                 "clip": f"{base}/{maker.clip_name(scene, self.look)}" if ready else None,
             })  # fmt: skip
@@ -294,6 +303,20 @@ class Draft:
         blank = [n for n, s in enumerate(scenes) if "still" not in s and "own" not in s]
         await self._all(one(n) for n in blank if models[n] is None)
         await self._all(one(n) for n in blank if models[n] is not None)
+
+    async def show_product(self, scenes: list[dict], recording: dict, ask: AskModel) -> int:
+        """Put pieces of the screen recording in the scenes they fit. Returns how many."""
+        picks = await maker.place_product(scenes, recording, ask)
+        starts = maker.product_cuts(scenes, picks, recording)
+        shown = 0
+        for scene, start in zip(scenes, starts, strict=True):
+            if start is None:
+                continue
+            name = f"own-{secrets.token_hex(6)}.mp4"
+            await segment(self.path / recording["video"], start, scene["seconds"], self.path / name)
+            scene.update(own=name, product=True)
+            shown += 1
+        return shown
 
     async def film(self, runware: maker.Runware) -> None:
         async def one(scene: dict) -> None:
@@ -336,23 +359,75 @@ async def tell(request: web.Request) -> web.Response:
         isinstance(seconds, int) and maker.MIN_TOTAL_SECONDS <= seconds <= maker.MAX_TOTAL_SECONDS
     ):
         raise web.HTTPBadRequest(text="Pick a length from 15 seconds to 3 minutes.")
-    with Draft(request, new="id" not in request.match_info) as draft:
-        told = await request.app[READ](text)
-        chat = [*draft.data["chat"], {"from": "customer", "text": told}]
-        scenes, note = await maker.write_scenes(
-            chat, draft.data["scenes"], request.app[ASK], seconds
+    status = request.app[STATUS]
+    # Someone on the public link is a stranger. Their repo is never run on this computer, no page
+    # is opened for them, and only public repos are read for them.
+    visitor = public.is_visitor(request)
+    read = repo.with_repo if visitor else request.app[READ]
+    if visitor:
+        public.book_write(request.app[ROOT])
+        barred, body["product"] = (
+            bool(body.get("product")) and "id" not in request.match_info,
+            False,
         )
-        if "(Pitch Crew could not read github.com/" in told:
-            note += " I couldn't read that GitHub repo, so I wrote this from your message alone."
-        draft.data.update(chat=[*chat, {"from": "crew", "text": note}], scenes=scenes, film=None)
-        draft.save()
+    with Draft(request, new="id" not in request.match_info) as draft:
         try:
-            await draft.draw(request.app[RUNWARE])
-        except (MediaError, ClientError, TimeoutError) as error:
-            # The scenes are saved. Filming draws whatever is missing.
-            draft.data["chat"].append({"from": "crew", "text": f"A picture is missing. {error}"})
+            recording, problem = None, ""
+            if body.get("product") and not draft.data["scenes"]:
+                try:
+                    recording = await request.app[TOUR](text, draft.path, status.append)
+                except Exception as error:  # the video still gets made, with drawn scenes
+                    if type(error).__name__ != "TourError":
+                        logger.exception("recording the product failed")
+                    problem = f" I couldn't film the real product, so every scene is drawn. {error}"
+            status.append("Reading what it says about itself…")
+            told = await read(text)
+            if recording:
+                told += "\n\n" + maker.seen_on_screen(recording)
+            chat = [*draft.data["chat"], {"from": "customer", "text": told}]
+            status.append("Writing the scenes…")
+            scenes, note = await maker.write_scenes(
+                chat, draft.data["scenes"], request.app[ASK], seconds
+            )
+            if "(Pitch Crew could not read github.com/" in told:
+                note += (
+                    " I couldn't read that GitHub repo, so I wrote this from your message alone."
+                )
+            if recording:
+                status.append("Choosing where to show the real product…")
+                shown = await draft.show_product(scenes, recording, request.app[ASK])
+                note += (
+                    f" {shown} of the scenes show the real product running."
+                    if shown
+                    else " I recorded the product, but no line matched what was on screen."
+                )
+            note += problem
+            if visitor and barred and (repo.LINK.search(text) or repo.SITE.search(text)):
+                note += " Filming the real product only works on the computer Pitch Crew runs on, so these scenes are drawn. You can swap your own recording into any scene."
+            draft.data.update(
+                chat=[*chat, {"from": "crew", "text": note}], scenes=scenes, film=None
+            )
             draft.save()
-        return draft.reply()
+            status.append("Drawing the pictures…")
+            try:
+                await draft.draw(request.app[RUNWARE])
+            except (MediaError, ClientError, TimeoutError) as error:
+                # The scenes are saved. Filming draws whatever is missing.
+                draft.data["chat"].append(
+                    {"from": "crew", "text": f"A picture is missing. {error}"}
+                )
+                draft.save()
+            return draft.reply()
+        finally:
+            status.clear()
+
+
+async def progress(request: web.Request) -> web.Response:
+    """The latest line about what is being worked on. One person uses this page at a time."""
+    status = request.app[STATUS]
+    # A stranger must not see what the owner is working on, such as a private repo's name.
+    mine = status and not public.is_visitor(request)
+    return web.json_response({"doing": status[-1] if mine else ""})
 
 
 async def show_draft(request: web.Request) -> web.Response:
@@ -396,7 +471,18 @@ async def film(request: web.Request) -> web.Response:
         scenes = draft.data["scenes"]
         if not scenes:
             raise web.HTTPBadRequest(text="Describe your video first.")
-        if look:
+        if public.is_visitor(request):
+            # Strangers share one filming budget and can't pick a dearer look.
+            unfilmed = {
+                maker.clip_name(s, draft.look) if "still" in s else str(n): s["seconds"]
+                for n, s in enumerate(scenes)
+                if "own" not in s
+            }
+            public.book_film(
+                request.app[ROOT],
+                sum(s for name, s in unfilmed.items() if not (draft.path / name).is_file()),
+            )
+        elif look:
             draft.data["look"] = look
         await draft.draw(request.app[RUNWARE])
         await draft.film(request.app[RUNWARE])
@@ -416,6 +502,14 @@ async def draw(request: web.Request) -> web.Response:
         return draft.reply()
 
 
+async def start(request: web.Request) -> web.Response:
+    """What a customer told Pitch Crew in chat, for the page to open with."""
+    text = public.read_start(request.app[ROOT], request.match_info["id"])
+    if text is None:
+        raise web.HTTPNotFound(text="That link has run out. Tell us what you built here instead.")
+    return web.json_response({"text": text})
+
+
 async def draft_file(request: web.Request) -> web.FileResponse:
     name = request.match_info["name"]
     path = Draft(request).path / name
@@ -430,6 +524,12 @@ async def plain_errors(request: web.Request, handler):
     origin = request.headers.get("Origin")
     if origin and origin.split("://")[-1] != request.host:
         return web.Response(status=403, text="Open this page directly to use it.")
+    # Strangers on the public link may not fill this computer's disk.
+    if public.is_visitor(request) and request.method in ("POST", "PUT"):
+        if request.content_length is None and request.can_read_body:
+            return web.Response(status=411, text="Send the file's size with the upload.")
+        if (request.content_length or 0) > VISITOR_UPLOAD:
+            return web.Response(status=413, text="That file is too big. Use one under 200 MB.")
     try:
         return await handler(request)
     except (MediaError, ScoringError, ValueError) as error:
@@ -443,6 +543,7 @@ def make_app(
     ask: AskModel = maker.ask_patiently,
     runware: maker.Runware | None = None,
     read=READ_HERE,
+    tour=repo.film_product,
 ) -> web.Application:
     app = web.Application(client_max_size=MAX_UPLOAD, middlewares=[plain_errors])
     app[ROOT] = root
@@ -450,6 +551,8 @@ def make_app(
     app[RUNWARE] = runware or maker.Runware()
     app[BUSY] = set()
     app[READ] = read
+    app[TOUR] = tour
+    app[STATUS] = []
     app.add_routes([
         web.get("/", page),
         web.post("/api/projects", create),
@@ -460,7 +563,9 @@ def make_app(
         web.post("/api/projects/{id}/export", export),
         web.get("/media/{id}/{name}", media),
         web.get("/make", maker_page),
+        web.get("/api/starts/{id}", start),
         web.post("/api/drafts", tell),
+        web.get("/api/progress", progress),
         web.get("/api/drafts/{id}", show_draft),
         web.post("/api/drafts/{id}/chat", tell),
         web.put(r"/api/drafts/{id}/scenes/{n:\d+}/clip", own_clip),

@@ -1,41 +1,32 @@
 # Pitch Crew: Demo Video Maker
 
-Pitch Crew turns what you built into a short demo video. You describe your project in chat, it writes the video as scenes, and you keep changing it until it's right. It's for anyone who has a project to show and a deadline: hackathon teams, agent sellers, founders with a launch.
+Pitch Crew turns what you built into a short demo video. You message it here, and it sends you a link to your studio page, where the whole video gets made. It's for anyone who has a project to show and a deadline: hackathon teams, agent sellers, founders with a launch.
 
-## What it does
+## What you can do in the studio
 
-- Writes your demo video at the length you ask for, from 15 seconds to 3 minutes: what's said, and what's on screen
-- Changes only what you ask for, so a good scene stays as it is
-- Uses only facts you give it. It never invents numbers, customers or features
-- Writes a caption file (SRT) timed to the video
-- Writes marketplace listing text: a name, a description and a test prompt
+- Pick a length, from 15 seconds to 3 minutes
+- See every scene as a picture before anything is filmed
+- Change only the scenes you don't like, in plain words
+- Swap your own screen recording into any scene
+- Film it, then add captions, your own voice or an AI voice, and your webcam in a corner
+
+It uses only facts you give it. It never invents numbers, customers or features.
 
 ## How to use it
 
-Tell it what you built and who it's for:
+Tell it what you built and who it's for, or paste your public GitHub link:
 
 ```
 We built Scout. You tell it your job and budget, and it picks the cheapest agent on the marketplace that passed a real test. It's for teams buying agents today.
 ```
 
-It replies with your video, scene by scene. Then say what to change:
-
-```
-Make it shorter and open with the problem.
-```
-
-When you like it:
-
-- `film it` films the scenes with AI footage and sends you a link to watch and download it (videos up to 45 seconds, no voice)
-- `captions` gives you the caption file
-- `listing` gives you marketplace listing text
-- `new` starts a fresh video
+It replies with a link. Open it and your description is already filled in.
 
 ## Good to know
 
-- One video can be changed 12 times. After that, say `new`.
-- Writing and changing scenes is quick. Nothing is drawn or filmed until you ask for it.
-- Filming takes a few minutes. The footage illustrates your idea; it can't show your real product.
+- Writing and changing scenes is free and takes about half a minute.
+- Filming is shared between everyone using Pitch Crew today, so it can sell out. Your scenes, captions and own recordings still work when it does.
+- The filmed footage is AI video. It illustrates your idea and can't show your real app, so use your own recording for that.
 - Part of a three-agent team: **Benchmark** tests whether an agent does what it claims, and **Scout** helps buyers pick one.
 
 ![tag:innovationlab](https://img.shields.io/badge/innovationlab-3D8BD3)

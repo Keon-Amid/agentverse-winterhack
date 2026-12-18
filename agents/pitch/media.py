@@ -160,3 +160,12 @@ async def lay_voice(clips: list[tuple[Path, float, float]], seconds: float, out:
         ";".join(filters) + f";{mixed}amix=inputs={len(clips) + 1}:duration=first:normalize=0[out]",
         "-map", "[out]", "-ac", "1", "-c:a", "pcm_s16le", str(out),
     )  # fmt: skip
+
+
+async def segment(video: Path, start: float, seconds: float, out: Path) -> None:
+    """A piece of a screen recording, as its own clip."""
+    await run(
+        "ffmpeg", "-nostdin", "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{seconds:.3f}",
+        "-i", str(video), "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "18",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out),
+    )  # fmt: skip
