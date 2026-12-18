@@ -88,7 +88,7 @@ def model(monkeypatch, **kwargs):
 
 
 def shown(cap):
-    return [row for row in LISTINGS if row["price"] <= cap]
+    return [row for row in LISTINGS if row["price"] <= cap and row["name"] != "Scout"]
 
 
 def index(prefix, cap):
@@ -134,7 +134,7 @@ def test_fake_model_picks_are_used(monkeypatch):
     answer = chat.handle(DEMO)
     chosen = picks()
     assert [pick["name"] for pick in chosen] == [
-        LISTINGS[i]["name"] for i in (voice, script, tester)
+        shown(60)[i]["name"] for i in (voice, script, tester)
     ]
     assert "Reads the demo aloud as an MP3" in answer
     # A strength 1 pick is labelled, not dropped.
@@ -142,7 +142,7 @@ def test_fake_model_picks_are_used(monkeypatch):
     check_rules(chosen, 60)
     instructions, data, _ = ask.await_args.args
     assert instructions == match._PROJECT
-    # The model sees every listing within budget, and no creator names.
+    # The model sees every other listing within budget, and no creator names.
     assert len(data["listings"].splitlines()) == len(shown(60)) + 1
     assert not any(
         row["creator"] in data["listings"] for row in LISTINGS if len(row["creator"]) > 6
@@ -232,3 +232,46 @@ def test_three_creators_and_budget(monkeypatch):
 def test_nothing_fits_is_said_plainly():
     answer = chat.handle("I need a submarine welding certification, 20 credits")
     assert plan()["selected"] is None and "no purchase" in answer
+
+
+def test_scout_never_reaches_model_or_plan(monkeypatch):
+    base = dict(LISTINGS[0], price=1, description="Voice", creator="mlgquickscopingswagtro")
+    own = [
+        dict(base, name="Scout"),
+        dict(base, name="Scout: What to Buy for your demo", creator=match.SCOUT_CREATOR),
+        dict(base, name="Hidden", description=f"Voice {match.SCOUT}"),
+        dict(base, name="Another", url=f"https://example.org/{match.SCOUT}"),
+    ]
+    other = dict(base, name="Voice", creator="River")
+    ask = model(monkeypatch, return_value={"matches": "voice|0|3|Speaks"})
+    matches = asyncio.run(match.rank("voice", [*own, other]))
+    table = ask.await_args.args[1]["listings"]
+    assert len(table.splitlines()) == 2 and "Voice" in table and "Scout" not in table
+    assert [m["name"] for m in matches] == ["Voice"]
+    result = build_plan("voice", 10, False, [*own, other], project=True)
+    assert [c["name"] for c in result["candidates"]] == result["shopping_list"] == ["Voice"]
+
+
+def test_benchmarking_when_model_times_out(monkeypatch):
+    ask = model(monkeypatch, side_effect=TimeoutError)
+    chat.handle("I need a benchmarking tool")
+    ask.assert_awaited_once()
+    assert plan()["selected"].startswith("Agent Tester")
+
+
+@pytest.mark.parametrize(
+    "message", ["what should I buy?", "help me pick", "recommend something", "I have 40 credits"]
+)
+def test_vague_once(message):
+    question = chat.handle(message)
+    assert question.count("?") == 1 and "What are you building" in question
+    assert "narrated demo" in question and "budget" not in question and not chat.PLAN.exists()
+    answer = chat.handle("I’m not sure yet, just pick something")
+    assert "General picks" in answer and "What are you building" not in answer
+    assert plan()["shopping_list"] and plan()["cap"] == (40 if "40" in message else 100)
+
+
+@pytest.mark.parametrize("message", ["I need a voice", "something for captions"])
+def test_specific_need_does_not_prompt(message):
+    assert "What are you building" not in chat.handle(message)
+    assert plan()["cap"] == 100

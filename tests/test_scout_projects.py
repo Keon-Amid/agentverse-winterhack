@@ -65,8 +65,8 @@ def test_order_and_exclusions():
         listing("Painter", "Lee", 2, "Paints images"),
     ]
     result = build_plan("captions", 10, True, rows)
-    assert [c["name"] for c in result["candidates"]] == ["Caption Kit", "Studio", "Basic", "Fast"]
-    assert result["selected"] == "Caption Kit"
+    assert [c["name"] for c in result["candidates"]] == ["Studio"]
+    assert result["selected"] == "Studio"
     assert result["shopping_list"] == []
     assert result["reason"].count("failed") == 1
     assert build_plan("captions", 10, False, rows)["selected"] == "Leaky Captions"

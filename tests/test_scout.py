@@ -108,8 +108,9 @@ def test_chat():
     answer = chat.handle(DEMO)
     assert "- **Clear Copy** by Sam, 12 credits. Passed Benchmark." in answer
     assert "Total 12 credits, 38 credits left" in answer
-    assert "repeated the note" in answer
-    assert answer.split("\n\n")[-3:-1] == [chat.TESTING, chat.PAYMENT]
+    assert "Left out for lack of a passed privacy check: Briefly" in answer
+    assert answer.split("\n\n")[-3:-1] == [chat.PRIVACY_TESTING, chat.PAYMENT]
+    assert "Test my agent agent1q... It does X. Include the privacy check" in answer
     path = Path("out/scout/plan.json")
     plan = json.loads(path.read_text())
     assert plan["selected"] == "Clear Copy"
@@ -141,6 +142,8 @@ def test_missing_report(monkeypatch):
     catalog_with(monkeypatch, rows)
     answer = chat.handle(DEMO)
     assert "Clear Copy" in answer
+    assert [c["name"] for c in json.loads(chat.PLAN.read_text())["candidates"]] == ["Clear Copy"]
+    chat.handle("Summarize for 50 credits")
     assert json.loads(chat.PLAN.read_text())["candidates"][1]["passed"] is None
 
 
@@ -183,7 +186,7 @@ def test_marketplace_and_plan():
     chat.LISTINGS.write_text(json.dumps({"listings": rows}))
     answer = chat.handle(DEMO)
     assert "- **Clear Copy** by Sam, 18 credits. Passed Benchmark." in answer
-    assert "repeated the note" in answer
+    assert "New Brief, Quick" in answer
     assert chat.BENCHMARK in answer
     assert "Test my agent agent1q... It does X" in answer
     assert "70 credits" not in answer and "90 credits" not in answer
@@ -200,7 +203,7 @@ def test_marketplace_and_plan():
         "reason",
         "refs",
     }
-    assert len(plan["candidates"]) == 2
+    assert len(plan["candidates"]) == 1
     for candidate in plan["candidates"]:
         assert set(candidate) == {
             "name",
@@ -213,7 +216,7 @@ def test_marketplace_and_plan():
             "report",
         }
     assert plan["selected"] == "Clear Copy"
-    assert {c["price"] for c in plan["candidates"]} == {3, 18}
+    assert {c["price"] for c in plan["candidates"]} == {18}
 
 
 def test_follow_ups():
@@ -272,7 +275,7 @@ def test_many_matches():
     chat.LISTINGS.write_text(json.dumps({"listings": rows}))
     answer = chat.handle(DEMO)
     assert len(answer) < 1500
-    assert "Not tested" in answer and "Private-note handling is untested" in answer
+    assert "no purchase" in answer and "Summary 59" in answer
     assert answer.split("\n\n")[-2] == chat.PAYMENT
 
 
@@ -434,7 +437,7 @@ def test_bad_listing_keeps_good_matches(bad):
     row = listing("Broken", 1)
     rows = [row | bad if bad else bad, listing("Good", 5)]
     chat.LISTINGS.write_text(json.dumps({"listings": rows}))
-    answer = chat.handle(DEMO)
+    answer = chat.handle("Summarize for 50 credits")
     assert "**Good**" in answer and "Broken" not in answer
     assert answer.lower().count("skipped") == 1
 
@@ -454,7 +457,7 @@ def test_plans_by_conversation(monkeypatch):
 def test_tie_and_benchmark_wording():
     rows = [listing("Clear Copy", 12), listing("Other", 12)]
     chat.LISTINGS.write_text(json.dumps({"listings": rows}))
-    answer = chat.handle(DEMO).lower()
+    answer = chat.handle("Summarize for 50 credits").lower()
     assert "tie" in answer and "cheapest" not in answer
     assert "passed benchmark" in answer
     assert "passed benchmark" not in chat.handle("Translate for 20 credits").lower()
@@ -475,3 +478,19 @@ def test_unrecognized_message_keeps_completed_request():
     chat.handle("10 credits")
     plan = json.loads(chat.PLAN.read_text())
     assert plan["job"] == parse_request(DEMO).job and plan["require_privacy"]
+
+
+def test_clean_probe_cannot_replace_benchmark_check():
+    row = dict(listing("Reader", 5), report_data={"passed": True}, probe_data={"leaked": False})
+    assert not build_plan("summary", 10, True, [row])["candidates"]
+    assert build_plan("summary", 10, False, [row])["selected"] == "Reader"
+
+
+@pytest.mark.parametrize("field", ["url", "description"])
+def test_team_disclosure(field):
+    row = listing("Team Voice", 5, "Voice")
+    row[field] = f"Voice https://example.org/{chat.BENCHMARK}"
+    chat.LISTINGS.write_text(json.dumps({"listings": [row]}))
+    assert "**Team Voice** (from Scout's team) by Sam" in chat.handle("I need a voice")
+    assert json.loads(chat.PLAN.read_text())["selected"] == "Team Voice"
+    assert "Team Voice (from Scout's team)" in chat.handle("I need a private voice")

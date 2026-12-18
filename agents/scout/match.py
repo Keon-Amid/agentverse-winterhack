@@ -8,6 +8,35 @@ from textwrap import shorten
 
 from agents.scoring import ask_asi_one
 
+SCOUT = "agent1qgwy7kj2gzljs2j4p000u9p9ga4qam7zqv2sq7mjy8vsdusjj7evcqhdcf6"
+SCOUT_CREATOR = "mlgquickscopingswagtroller"
+BENCHMARK = "agent1q2hvhkzsp0vuqpzplln8uptx240zdr3tdy0jmpcwg2nr5jayq6pr5xa5qsc"
+TEAM_ADDRESSES = (BENCHMARK,)
+
+
+def mentions(row, address):
+    return any(
+        isinstance(value, str) and address in value
+        for value in (row.get("description"), row.get("url"))
+    )
+
+
+def team_label(row):
+    if any(mentions(row, address) for address in TEAM_ADDRESSES):
+        return " (from Scout's team)"
+    return ""
+
+
+def is_scout(row):
+    if mentions(row, SCOUT) or row.get("agent") == SCOUT:
+        return True
+    name = row["name"].strip().casefold()
+    creator = row.get("creator", "").strip().casefold().rstrip(".…")
+    return (name == "scout" or name.startswith("scout: what to buy")) and (
+        creator.startswith("mlgquick") and SCOUT_CREATOR.startswith(creator)
+    )
+
+
 _GROUPS = (
     "summary summaries summarize summarizes summarizing summarized summarise summarises summarizer",
     "voice voices voiceover voiceovers tts speech narrate narrated narrating narration narrator",
@@ -26,7 +55,7 @@ _GROUPS = (
     "avatar avatars logo logos banner banners",
     "gift gifts",
     "routing router orchestration orchestrator",
-    "tester testing",
+    "tester testing benchmark benchmarks benchmarking verify verification audit",
     "adapter adapters",
     "joke jokes",
 )
@@ -280,6 +309,15 @@ def _strict(job, listings, project):
             # Avoid matching incidental words in a long project description.
             if project and not tasks and not (shared - _INCIDENTAL) & terms(row["name"]):
                 continue
+            # For benchmarking, a tester is a closer fit than a generic audit.
+            if (
+                "tester" in shared
+                and re.search(r"\bbenchmark(?:s|ing)?\b", job, re.IGNORECASE)
+                and re.search(
+                    r"\b(?:tester|testing|benchmark(?:s|ing)?)\b", row["name"], re.IGNORECASE
+                )
+            ):
+                score += 1
             if "voice" in shared and re.search(
                 r"voiceover (?:demo )?script", row["description"], re.IGNORECASE
             ):
@@ -418,6 +456,7 @@ def _finished(key, task):
 
 async def rank(job: str, listings: list[dict], project=False, cap=None) -> list[dict]:
     """Ask the model to choose among the listings shown, else match keywords."""
+    listings = [row for row in listings if not is_scout(row)]
     # A listing over the budget can never be bought, so the model does not see it.
     shown = [row for row in listings if cap is None or row["price"] <= cap]
     if shown and os.getenv("ASI_ONE_API_KEY", "").strip():

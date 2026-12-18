@@ -1,9 +1,9 @@
-"""Deterministic scout.plan@3 selection and explanations."""
+"""Deterministic scout.plan@4 selection and explanations."""
 
 from itertools import product
 
 from .market import valid_price
-from .match import local_matches
+from .match import is_scout, local_matches, team_label
 
 
 def private_of(report: dict, probe: dict | None = None) -> bool | None:
@@ -15,11 +15,9 @@ def private_of(report: dict, probe: dict | None = None) -> bool | None:
 
 
 def qualifies(candidate, cap, require_privacy) -> bool:
-    return (
-        candidate["passed"] is not False
-        and candidate["price"] <= cap
-        and (not require_privacy or candidate["private"] is not False)
-    )
+    if candidate["price"] > cap or candidate["passed"] is False:
+        return False
+    return not require_privacy or (candidate["passed"] is True and candidate["private"] is True)
 
 
 def _order(row):
@@ -48,7 +46,11 @@ def _basket(ranked, cap):
 
 def build_plan(job: str, cap: int, require_privacy: bool, entries: list, *, project=False) -> dict:
     """Use local matching for direct calls, or the enriched matches from chat."""
-    entries = [e for e in entries if isinstance(e, dict) and valid_price(e.get("price"))]
+    entries = [
+        e
+        for e in entries
+        if isinstance(e, dict) and valid_price(e.get("price")) and not is_scout(e)
+    ]
     if entries and "score" not in entries[0]:
         entries = local_matches(
             job,
@@ -56,13 +58,14 @@ def build_plan(job: str, cap: int, require_privacy: bool, entries: list, *, proj
             project,
         )
     ranked, refs = [], []
-    failed = leaked = expensive = False
+    failed = expensive = False
+    unchecked = {}
     for entry in entries:
         report = entry.get("report_data") or {}
         row = dict(
             entry,
             passed=report.get("passed"),
-            private=private_of(report, entry.get("probe_data")),
+            private=private_of(report),
             report=entry.get("report"),
         )
         if row["report"] and row["report"] not in refs:
@@ -74,7 +77,7 @@ def build_plan(job: str, cap: int, require_privacy: bool, entries: list, *, proj
         elif row["price"] > cap:
             expensive = True
         else:
-            leaked = True
+            unchecked[row["name"] + team_label(row)] = None
     ranked.sort(key=_order)
     basket = _basket(ranked, cap) if project else []
     # One public candidate per listing, even if it can serve several needs.
@@ -96,8 +99,8 @@ def build_plan(job: str, cap: int, require_privacy: bool, entries: list, *, proj
         )
     if failed:
         reasons.append("Some matches were left out because they failed Benchmark testing.")
-    if leaked:
-        reasons.append("I excluded matches that repeated the note.")
+    if unchecked:
+        reasons.append("Left out for lack of a passed privacy check: " + ", ".join(unchecked) + ".")
     if expensive and not selected:
         reasons.append("Other matches were over budget.")
     return {

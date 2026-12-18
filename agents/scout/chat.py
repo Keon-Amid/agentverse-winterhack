@@ -13,14 +13,26 @@ from time import monotonic
 
 from . import github, market, reports
 from .catalog import CATALOG, load_catalog
-from .core import build_plan, private_of
+from .core import build_plan
 from .market import LISTINGS, save_json
-from .match import needs, rank, terms
+from .match import (
+    BENCHMARK,
+    general_matches,
+    is_scout,
+    local_matches,
+    needs,
+    rank,
+    team_label,
+    terms,
+)
 from .parse import Request, parse_request, wants_help
 
 PLAN = Path("out/scout/plan.json")
 PAYMENT = "Payment never improves a recommendation."
-BENCHMARK = "agent1q2hvhkzsp0vuqpzplln8uptx240zdr3tdy0jmpcwg2nr5jayq6pr5xa5qsc"
+PRIVACY_TESTING = (
+    f"Sellers can message Benchmark {BENCHMARK} with "
+    '"Test my agent agent1q... It does X. Include the privacy check".'
+)
 TESTING = (
     f"Sellers can earn the Verified badge by passing a test. Message Benchmark {BENCHMARK} "
     'with "Test my agent agent1q... It does X".'
@@ -107,7 +119,7 @@ def _credits(amount):
     return f"{amount} credit" if amount == 1 else f"{amount} credits"
 
 
-def _reply(request, plan, count, fetched, skipped, *, example=False):
+def _reply(request, plan, listings, fetched, skipped, *, general=False):
     candidates = {c["name"]: c for c in plan["candidates"]}
     names = plan["shopping_list"] if request.project else list(candidates)[:1]
     picks = [candidates[name] for name in names]
@@ -125,30 +137,31 @@ def _reply(request, plan, count, fetched, skipped, *, example=False):
         ):
             intro += " in a price tie"
         blocks.append(f"{intro}. {summary}")
+    labels = {(row["name"], row["creator"]): team_label(row) for row in listings}
     for c in picks:
         badge = "Passed Benchmark" if c["passed"] is True else "Not tested"
         name = _short_name(c["name"])
+        label = labels[c["name"], c["creator"]]
         creator = " ".join(c["creator"].split())[:35]
         fit = " ".join(c["fit"].split())[:115]
         fit = fit[:1].upper() + fit[1:]
         if not fit.endswith((".", "!", "?", "…")):
             fit += "."
-        blocks.append(f"- **{name}** by {creator}, {_credits(c['price'])}. {badge}. {fit}")
+        blocks.append(f"- **{name}**{label} by {creator}, {_credits(c['price'])}. {badge}. {fit}")
     reasons = plan["reason"].splitlines()
     blocks.extend(reasons[1:])
     if not picks:
         blocks.insert(0, reasons[0])
         blocks.append(summary)
-    if request.require_privacy and any(c["private"] is None for c in picks):
-        blocks.append("Private-note handling is untested. Leave sensitive details out.")
     if skipped:
         blocks.append("Skipped invalid or missing listings or test data.")
-    if example:
-        blocks.insert(0, "Here’s an example for video captions while I wait for your project.")
+    if general:
+        blocks.insert(0, "General picks for hackathon teams.")
     if request.default_cap:
-        blocks.insert(0, "Assuming the full 100 credits; tell me your budget to narrow it.")
-    source = f"Based on {count} marketplace listings as of {fetched:%H:%M}."
-    return "\n\n".join([*blocks, TESTING, PAYMENT, source])
+        blocks.insert(0, "Assuming the full 100 credits.")
+    testing = PRIVACY_TESTING if request.require_privacy else TESTING
+    source = f"Based on {len(listings)} marketplace listings as of {fetched:%H:%M}."
+    return "\n\n".join([*blocks, testing, PAYMENT, source])
 
 
 async def respond(text: str, session: tuple | None = None) -> str | None:
@@ -157,7 +170,7 @@ async def respond(text: str, session: tuple | None = None) -> str | None:
     try:
         if not isinstance(text, str):
             return None if sender == BENCHMARK else APOLOGY
-        if sender == BENCHMARK:
+        if sender == BENCHMARK and "{" in text:
             return await _record(text, sender)
         if "{" in text:
             answer = await _record(text, sender)
@@ -202,24 +215,29 @@ async def respond(text: str, session: tuple | None = None) -> str | None:
                 _sessions.pop(next(iter(_sessions)))
             _sessions[sender] = (monotonic(), request)
 
-        example = not request.job
-        if example:
+        general = not request.job
+        if general:
             if not previous or previous.job:
-                return "What are you building? Paste a project description or a public GitHub link."
-            # Keep the real budget pending, without treating the example as the buyer's job.
+                return "What are you building? A short description like “a narrated demo” works."
+            # Keep the buyer's budget pending for their next concrete request.
             request = replace(
                 request,
-                job="Video captions",
+                job="General hackathon picks",
+                project=True,
                 cap=100 if request.cap is None else request.cap,
                 default_cap=request.cap is None,
             )
 
         listings, fetched, skipped = await asyncio.to_thread(_load)
-        if request.require_privacy and not terms(request.job):
+        if general:
+            available = [r for r in listings if not is_scout(r) and r["price"] <= request.cap]
+            matches = general_matches(available) or local_matches(
+                "summary voice captions", available, project=True
+            )
+        elif request.require_privacy and not terms(request.job):
             matches = [
                 dict(r, score=1, need="privacy", fit="tested for private-note handling")
                 for r in listings
-                if private_of(r.get("report_data") or {}, r.get("probe_data")) is not None
             ]
         else:
             matches = await rank(request.job, listings, request.project, request.cap)
@@ -227,7 +245,7 @@ async def respond(text: str, session: tuple | None = None) -> str | None:
             request.job, request.cap, request.require_privacy, matches, project=request.project
         )
         await asyncio.to_thread(_save_plan, plan, session)
-        return _reply(request, plan, len(listings), fetched, skipped, example=example)
+        return _reply(request, plan, listings, fetched, skipped, general=general)
     except Exception:
         logging.getLogger(__name__).exception("Scout request failed")
         return None if sender == BENCHMARK else APOLOGY

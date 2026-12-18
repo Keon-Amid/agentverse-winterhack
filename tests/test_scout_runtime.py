@@ -168,19 +168,24 @@ def test_bad_saved_report():
     assert answer.lower().count("skipped") == 1
 
 
-@pytest.mark.parametrize("text", ["hello", "Recorded: passed", "{bad", "{}", ASK])
-def test_benchmark_non_report_gets_no_send(text):
+@pytest.mark.parametrize("text", ["{bad", "{}"])
+def test_benchmark_broken_report_gets_no_send(text):
     assert send(text) is None
     assert not chat.PLAN.exists()
 
 
+def test_benchmark_plain_question_gets_an_answer():
+    # Benchmark tests Scout from the same address its reports come from.
+    answer = send(ASK)
+    assert answer and "Recorded" not in answer
+
+
 @pytest.mark.parametrize("amount", ["10", "10 credits", "ten", "$10", "10c"])
 def test_new_session_per_message(amount):
+    send(json.dumps(report()))
     project = "My private project needs narration"
     answer = send(project, "alice", "a1")
-    assert (
-        answer.splitlines()[0] == "Assuming the full 100 credits; tell me your budget to narrow it."
-    )
+    assert answer.splitlines()[0] == "Assuming the full 100 credits."
     first = json.loads(chat.PLAN.read_text())
     assert first["cap"] == 100 and first["selected"]
     assert "What are you building" in send(amount, "bob", "b1")
@@ -196,7 +201,7 @@ def test_new_session_per_message(amount):
 def test_no_repeated_question():
     assert "What are you building" in send("20", "alice", "a1")
     answer = send("10", "alice", "a2")
-    assert "example for video captions" in answer
+    assert "General picks" in answer
     assert "What are you building" not in answer and "10 credits left" in answer
     send("Voice", "alice", "a3")
     assert json.loads(chat.PLAN.read_text())["cap"] == 10

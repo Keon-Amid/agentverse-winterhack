@@ -92,8 +92,12 @@ _PRIVACY = re.compile(
 )
 _FILLER = re.compile(
     r"\b(?:what if|how about|what about|what['’]s|what is|anything|cheapest|option|"
-    r"i|we|my|our|the|a|an|now|only|have|has|is|can|need|want|agent|agents|something|"
+    r"i['’]m|we['’]re|i|we|my|our|the|a|an|now|only|have|has|is|can|need|want|agent|agents|something|"
     r"spend|afford|instead|please|just|make|it|to|with|for|budget|cap|change|lower|raise|try|said|less|"
+    r"help|me|pick|picks|choose|recommend|recommendation|recommendations|suggest|suggestions|"
+    r"what|should|would|could|you|buy|buying|get|good|best|useful|any|some|options|listing|"
+    r"listings|marketplace|project|team|scout|not sure|don['’]t know|else|whatever|surprise me|"
+    r"no idea|decide|hi|hey|hello|anyone|one|do|think|cool|great|yet|really|"
     r"show me|which one should i hire|who should i hire)\b|[^\w]+",
     re.IGNORECASE,
 )
