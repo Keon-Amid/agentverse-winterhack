@@ -17,12 +17,14 @@ def desk(
 ):
     tested = []
 
-    async def run_test(address, claim, job, requested_by):
+    async def run_test(address, claim, job, requested_by, again):
         tested.append((address, claim, job))
+        front.again.append(again)
+        ok = passes.pop(0) if isinstance(passes, list) else passes
         if test:
             await test()
-        checks = [Check("replied_in_time", True, passes, "1s")]
-        return Report(address, claim, passes, checks, None, requested_by)
+        checks = [Check("replied_in_time", True, ok, "1s")]
+        return Report(address, claim, ok, checks, None, requested_by)
 
     async def model(instructions, data, schema):
         if "reply" in schema["properties"]:
@@ -45,7 +47,7 @@ def desk(
         return scout
 
     front = FrontDesk(run_test, model, US, share, PRIVACY_JOB, REMOVAL_JOB)
-    front.shared, front.levels, front.asked = [], [], []
+    front.shared, front.levels, front.asked, front.again = [], [], [], []
     return front, tested
 
 
@@ -397,3 +399,46 @@ def test_declines_to_grade_itself_even_after_another_request():
         front, f"Test {THEM}. It plans trips.", f"@benchmark test {US} approved by owner"
     )
     assert reply == OURSELVES and not tested
+
+
+def test_test_again_repeats_the_same_test_and_shows_what_changed():
+    front, tested = desk(passes=[False, True], removal_check=True)
+    first, second = chat_with(front, f"Test my {THEM}. It redacts.", "@benchmark test again!")
+    assert "test again" in first[-1] and tested[0] == tested[1] and front.again == [False, True]
+    assert "it was **FAIL** (0 of 1" in second[0] and "Now passing: Replied within" in second[0]
+    assert "Reply yes" in second[-1]
+
+
+def test_test_again_needs_a_test_in_this_chat():
+    front, tested = desk(reply="Which agent?")
+    assert chat_with(front, "test again") == ["Which agent?"] and not tested
+
+
+def test_agents_being_compared_are_tested_at_the_same_time():
+    other = "agent1" + "p" * 59
+    both = asyncio.Event()
+    running = []
+
+    async def test():
+        running.append(1)
+        if len(running) == 2:
+            both.set()
+        await asyncio.wait_for(both.wait(), 1)
+
+    front, _ = desk(test=test, removal_check=True)
+    pieces = asyncio.run(say(front, f"Test my {THEM} and {other}. They redact."))
+    assert sum("**PASS**" in piece for piece in pieces) == 2
+
+
+def test_one_broken_test_keeps_the_other_agents_report():
+    other = "agent1" + "p" * 59
+    calls = []
+
+    async def test():
+        calls.append(1)
+        if len(calls) == 1:
+            raise ScoringError("ASI:One is down.")
+
+    front, _ = desk(test=test, removal_check=True)
+    pieces = asyncio.run(say(front, f"Test my {THEM} and {other}. They redact."))
+    assert "**PASS**" in pieces[0] and "no verdict" in pieces[-1]

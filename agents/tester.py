@@ -33,11 +33,21 @@ from agents.common import chat_reply
 from agents.customer import REPLY_TIMEOUT_SECONDS, Answer, Customer, describe
 from agents.front_desk import FrontDesk
 from agents.job import Job
-from agents.scoring import Ask, Report, ScoringError, ask_asi_one, run_job, run_test
+from agents.scoring import (
+    MESSAGES_SCHEMA,
+    Ask,
+    AskModel,
+    Report,
+    ScoringError,
+    ask_asi_one,
+    run_job,
+    run_test,
+)
 
 MAILBOX_WAIT_SECONDS = 600
 PORT = 8002
 SCOUT = "agent1qgwy7kj2gzljs2j4p000u9p9ga4qam7zqv2sq7mjy8vsdusjj7evcqhdcf6"
+MAX_REMEMBERED = 512
 EXAMPLES = Path(__file__).parent.parent / "examples"
 PRIVACY_JOB = EXAMPLES / "job.json"
 REMOVAL_JOB = EXAMPLES / "job-remove-private-details.json"
@@ -132,10 +142,12 @@ def to_json(report: Report) -> str:
     return json.dumps(asdict(report), indent=2, ensure_ascii=False)
 
 
-async def score(ask: Ask, address: str, claim: str, job: Job | None) -> Report:
+async def score(
+    ask: Ask, address: str, claim: str, job: Job | None, model: AskModel = ask_asi_one
+) -> Report:
     if job:
-        return await run_job(ask, ask_asi_one, address, claim, job)
-    return await run_test(ask, ask_asi_one, address, claim)
+        return await run_job(ask, model, address, claim, job)
+    return await run_test(ask, model, address, claim)
 
 
 def serve():
@@ -182,8 +194,22 @@ def serve():
             except Exception:
                 ctx.logger.exception("Could not deliver chat reply")
 
-    async def test(address: str, claim: str, job: Job | None, requested_by: str) -> Report:
-        report = await score(lambda message: ask(address, message), address, claim, job)
+    written: dict[tuple[str, str], dict] = {}
+
+    async def test(
+        address: str, claim: str, job: Job | None, requested_by: str, again: bool
+    ) -> Report:
+        async def model(instructions: str, data: dict, schema: dict) -> dict:
+            if schema is not MESSAGES_SCHEMA:
+                return await ask_asi_one(instructions, data, schema)
+            # Before and after only compare fairly if the agent gets the same messages.
+            if not again or (address, claim) not in written:
+                written[address, claim] = await ask_asi_one(instructions, data, schema)
+                if len(written) > MAX_REMEMBERED:
+                    del written[next(iter(written))]
+            return written[address, claim]
+
+        report = await score(lambda message: ask(address, message), address, claim, job, model)
         report = replace(report, requested_by=requested_by)
         save(report, REPORTS / f"{address}-{'job' if job else 'check'}.json")
         return report

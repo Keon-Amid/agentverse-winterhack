@@ -4,6 +4,7 @@ import asyncio
 import logging
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable, Hashable
+from dataclasses import dataclass
 
 from agents.job import Job
 from agents.scoring import LEVELS, AskModel, Report, ScoringError, object_schema
@@ -62,6 +63,8 @@ checks, or writes "Job:" and their own job.
 - After a pass, the customer can choose to have Scout, a sister agent that helps buyers, show it. \
 "Verified by Benchmark" means the owner asked for the test or agreed to it. "Tested by Benchmark" \
 means a buyer ran it. It's the same test. Fails are never sent to Scout.
+- After a test, saying "test again" repeats the same test and shows what changed. It only works in \
+the same chat, after a test there.
 - It tests text chat only, and it's a quick check, not a guarantee. Paying never changes a result.
 - It's listed on the hackathon marketplace for 10 credits. Nothing is charged in this chat.
 Fill in:
@@ -78,6 +81,8 @@ OURSELVES = (
     "team's tester, Kingmaker Scout, reviews me instead. To test a different agent, send me its "
     "address and what it does."
 )
+
+AGAIN_HINT = 'Fixed something? Say "test again". I\'ll repeat the same test and show what changed.'
 
 FOR_BUYERS = (
     "This test is for your buying decision. Please share a fail with the seller privately rather "
@@ -109,7 +114,19 @@ REQUEST_SCHEMA = object_schema(
     buying="boolean",
 )
 
-RunTest = Callable[[str, str, Job | None, str], Awaitable[Report]]
+
+@dataclass(frozen=True)
+class Test:
+    """Everything needed to run the same test again."""
+
+    addresses: list[str]
+    claim: str
+    job: Job | None
+    owned: bool
+
+
+# (address, claim, job, who asked, whether to repeat the messages of the last such test)
+RunTest = Callable[[str, str, Job | None, str, bool], Awaitable[Report]]
 # Sends a report to Scout, which then shows buyers its level. False if Scout didn't take it.
 Share = Callable[[Report], Awaitable[bool]]
 
@@ -119,6 +136,12 @@ NOT_A_YES = re.compile(r"\b(no|not|never|later|don['’]?t)\b|\?", re.IGNORECASE
 ASKS_FOR_TEST = re.compile(r"\b(test|grade|check|rate|score|review|verify)\b", re.IGNORECASE)
 HANDLE = re.compile(r"^\s*(?:@(?!agent1)\S+\s+)+")
 NO = re.compile(r"\W*(no|nope|nah|not now|don't|do not)\b", re.IGNORECASE)
+AGAIN = re.compile(
+    r"\W*(?:please\s+)?(?:can you\s+|could you\s+)?"
+    r"(?:re-?test|re-?run|(?:test|try|run|check)(?:\s+(?:it|this|that|them|my agent|the test))?\s+again|again)"
+    r"(?:\s+(?:it|this|that|them|please|now))*\W*",
+    re.IGNORECASE,
+)
 MAX_ANSWER_WORDS = 8  # longer messages are new requests, not a yes or no
 
 
@@ -140,6 +163,7 @@ class FrontDesk:
         self._share = share
         self._privacy_job = privacy_job
         self._removal_job = removal_job
+        self._last: dict[Hashable, tuple[Test, dict[str, Report]]] = {}
         self._offered: dict[Hashable, list[Report]] = {}
         self._reported: dict[Hashable, str] = {}
         self._chats: dict[Hashable, list[dict]] = {}
@@ -170,6 +194,11 @@ class FrontDesk:
                     return "OK, I won't send it to Scout."
                 if YES.match(text) and not NOT_A_YES.search(text):
                     return await self._send_to_scout(offered)
+            if chat in self._last and AGAIN.fullmatch(text):
+                test, before = self._last[chat]
+                answer = await self._start(chat, test, before=before)
+                testing = not isinstance(answer, str)
+                return answer
             history = self._chats.setdefault(chat, [])
             limit = MAX_SMALL_TALK * (3 if ADDRESS.search(text) else 1)
             if sum(turn["from"] == "tester" for turn in history) >= limit:
@@ -197,13 +226,9 @@ class FrontDesk:
                     addresses = addresses[-1:]
                 owned, buying = request["owner_agreed"], request["buying"]
                 if claim and (owned or buying):
-                    if len(self._busy) > MAX_WAITING:
-                        self._chats.pop(chat, None)
-                        return "I have a full queue right now. Please ask again in a few minutes."
-                    answer = self._test(chat, addresses, claim, job, request["share"], owned)
-                    # Enter the finally block's scope before a disconnect can close the stream.
-                    await anext(answer)
-                    testing = True
+                    test = Test(addresses, claim, job, owned)
+                    answer = await self._start(chat, test, share=request["share"])
+                    testing = not isinstance(answer, str)
                     return answer
                 reply = _missing(claim, owned or buying)
                 if "?" in text and not ADDRESS.search(text):
@@ -220,33 +245,60 @@ class FrontDesk:
             if not testing:
                 self._finish(chat)
 
-    async def _test(
+    async def _start(
         self,
         chat: Hashable,
-        addresses: list[str],
-        claim: str,
-        job: Job | None,
-        share: bool,
-        owned: bool,
+        test: Test,
+        share: bool = False,
+        before: dict[str, Report] | None = None,
+    ) -> str | AsyncGenerator[str]:
+        if len(self._busy) > MAX_WAITING:
+            self._chats.pop(chat, None)
+            return "I have a full queue right now. Please ask again in a few minutes."
+        answer = self._test(chat, test, share, before)
+        # Enter the finally block's scope before a disconnect can close the stream.
+        await anext(answer)
+        return answer
+
+    async def _test(
+        self, chat: Hashable, test: Test, share: bool, before: dict[str, Report] | None
     ) -> AsyncGenerator[str]:
-        passed, said = [], []
+        passed, said, reports = [], [], {}
         try:
             yield ""  # consumed by answer()
             self._reported.pop(chat, None)
             async with self._one_at_a_time:
-                for number, address in enumerate(addresses):
-                    report = await self._run_test(
-                        address, claim, job, "owner" if owned else "buyer"
-                    )
-                    said.append(("\n\n---\n\n" if number else "") + report.text())
-                    yield said[-1]
-                    if report.passed:
-                        passed.append(report)
+                # Different agents don't slow each other down, so test them side by side.
+                asked_by = "owner" if test.owned else "buyer"
+                results = await asyncio.gather(
+                    *(
+                        self._run_test(address, test.claim, test.job, asked_by, before is not None)
+                        for address in test.addresses
+                    ),
+                    return_exceptions=True,
+                )
+            for address, report in zip(test.addresses, results, strict=True):
+                if isinstance(report, BaseException):
+                    continue
+                piece = ("\n\n---\n\n" if said else "") + report.text()
+                if before and address in before:
+                    piece += "\n\n" + report.since(before[address])
+                said.append(piece)
+                yield piece
+                reports[address] = report
+                if report.passed:
+                    passed.append(report)
+            self._last[chat] = test, (before or {}) | reports
+            for failure in results:
+                if isinstance(failure, BaseException):
+                    raise failure
             # Only passes are offered. Anyone can say an agent is theirs, and a shared fail would
             # let a rival hide it from Scout's buyers.
             follow_ups = []
-            if not owned and len(passed) < len(addresses):
+            if not test.owned and len(passed) < len(reports):
                 follow_ups.append(FOR_BUYERS)
+            if test.owned and any(not c.passed for r in reports.values() for c in r.checks):
+                follow_ups.append(AGAIN_HINT)
             if passed and share:
                 follow_ups.append(await self._send_to_scout(passed))
             elif passed:
@@ -276,6 +328,7 @@ class FrontDesk:
             self._chats.pop(oldest, None)
             self._reported.pop(oldest, None)
             self._offered.pop(oldest, None)
+            self._last.pop(oldest, None)
 
     async def _explain(self, chat: Hashable, history: list[dict]) -> str:
         data = {"chat": history, "latest_report": self._reported.get(chat, "")}

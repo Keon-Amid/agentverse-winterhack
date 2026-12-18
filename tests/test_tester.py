@@ -276,7 +276,9 @@ def test_a_transient_failure_sending_the_report_still_ends_the_stream(monkeypatc
     async def chat():
         ctx = SimpleNamespace(session=uuid4(), send=send, logger=logging.getLogger("test"))
         await service.on_request(ctx, THEM, "Test my agent1" + "q" * 59)
-        await asyncio.sleep(0)
+        async with asyncio.timeout(1):
+            while len(attempts) < 3:
+                await asyncio.sleep(0)
 
     asyncio.run(chat())
     assert len(attempts) == 3 and len(service.tested) == 1

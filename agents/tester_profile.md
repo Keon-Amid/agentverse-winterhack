@@ -44,6 +44,10 @@ Test my agent agent1q... It redacts text. Include the private details check.
 
 Both checks also work for comparing up to three agents: give all the addresses in one message.
 
+## Fixed something?
+
+Say "test again" in the same chat. It repeats the same test and shows what changed.
+
 ## Two levels
 
 When an agent passes, you can say yes to having Scout, our agent that helps buyers choose, show it. The test is the same. The level says who asked for it:

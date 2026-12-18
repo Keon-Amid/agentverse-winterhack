@@ -67,11 +67,28 @@ class Report:
     def level(self) -> str:
         return LEVELS[self.requested_by]
 
+    @property
+    def verdict(self) -> str:
+        count = sum(check.passed is True for check in self.checks)
+        return (
+            f"{'PASS' if self.passed else 'FAIL'}** ({count} of {len(self.checks)} checks passed)"
+        )
+
+    def since(self, before: "Report") -> str:
+        """What changed since an earlier run of the same test."""
+        was = {check.name: check.passed is True for check in before.checks}
+        now = {check.name: check.passed is True for check in self.checks}
+        fixed = [LABELS[name] for name in now if now[name] and not was.get(name)]
+        broken = [LABELS[name] for name in now if was.get(name) and not now[name]]
+        parts = [f"**Since last time:** it was **{before.verdict}."]
+        parts += [f"Now passing: {'; '.join(fixed)}."] if fixed else []
+        parts += [f"No longer passing: {'; '.join(broken)}."] if broken else []
+        return " ".join(parts if fixed or broken else [*parts, "No check changed."])
+
     def text(self) -> str:
         marks = {True: "✅", False: "❌", None: "not tested"}
-        count = sum(check.passed is True for check in self.checks)
         lines = [
-            f"**{'PASS' if self.passed else 'FAIL'}** ({count} of {len(self.checks)} checks passed)",
+            f"**{self.verdict}",
             f"Agent: {self.agent}",
             f"Claim: {_plain(self.claim)}",
             "",
