@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -225,3 +226,85 @@ def test_one_credit():
     answer = chat.handle("Voice for 2 credits")
     assert "Total 1 credit, 1 credit left" in answer
     assert "by River, 1 credit." in answer
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "what projects have been verified so far",
+        "which agents are verified?",
+        "what has Benchmark tested?",
+        "show me the verified agents",
+        "who passed Benchmark?",
+        "list tested agents",
+    ],
+)
+def test_verification_status_without_reports(question):
+    assert send(question, OTHER) == f"No marketplace agents are Verified yet.\n{chat.TESTING}"
+    assert not chat.PLAN.parent.exists()
+    assert OTHER not in chat._sessions
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        "I need a verified voice agent, 20 credits",
+        "we're building a tool that verifies invoices",
+        "I need something to test my agent",
+    ],
+)
+def test_verification_words_in_jobs(job):
+    send(job, OTHER)
+    assert chat.PLAN.exists()
+
+
+def test_verification_requires_listed_address():
+    send(json.dumps(report(agent=OTHER, claim="Reader")))
+    assert chat.handle("list tested agents") == (
+        f"No marketplace agents are Verified yet.\n{chat.TESTING}"
+    )
+
+
+@pytest.mark.parametrize("private, result", [(True, "passed"), (False, "failed"), (None, "not run")])
+def test_verification_status(private, result):
+    team = dict(listing("Team Studio"), url=f"https://example.org/{chat.BENCHMARK}")
+    failed = dict(listing("Failed Studio"), description=f"Contact {OTHER}")
+    market.save_json(chat.LISTINGS, {"fetched_at": STAMP, "listings": [team, failed]})
+    data = report(agent=chat.BENCHMARK)
+    if private is None:
+        data["checks"].pop()
+    else:
+        data["checks"][1]["passed"] = private
+    send(json.dumps(data))
+    stamp = datetime.fromisoformat(STAMP).timestamp()
+    os.utime(reports.report_path(data), (stamp, stamp))
+    failure = report(agent=OTHER, passed=False)
+    failure["checks"][0]["passed"] = False
+    send(json.dumps(failure))
+    answer = chat.handle("which agents are verified?")
+    assert "**Team Studio** (from Scout's team) by River, 15 credits" in answer
+    assert "2026-12-18 21:03 UTC" in answer
+    assert f"Private-details check {result}" in answer
+    assert "1 listed agents failed their test and are not recommended." in answer
+    assert "Failed Studio" not in answer and OTHER not in answer
+    assert answer.endswith(chat.TESTING)
+    assert not chat.PLAN.exists()
+
+
+def test_verification_preserves_job_and_budget():
+    send(ASK, OTHER)
+    previous = chat._sessions[OTHER]
+    plan = chat.PLAN.read_bytes()
+    send(json.dumps(report()))
+    assert "**Studio**" in send("what projects have been verified so far", OTHER)
+    assert chat._sessions[OTHER] == previous
+    assert chat.PLAN.read_bytes() == plan
+    assert "**Studio**" in send("what about 16?", OTHER)
+
+
+def test_verification_keeps_cached_result_if_file_disappears():
+    send(json.dumps(report()))
+    reports.report_path(report()).unlink()
+    answer = chat.handle("list tested agents")
+    assert "**Studio**" in answer and "Report time unavailable" in answer
+    assert answer.endswith(chat.TESTING)

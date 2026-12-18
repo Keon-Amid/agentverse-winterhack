@@ -54,7 +54,7 @@ def load_reports() -> tuple[dict[str, dict], set[str]]:
     return reports, skipped
 
 
-def join(listings, entries, reports, rejected=()):
+def indexes(entries, reports):
     by_address = {e["agent"]: e for e in entries}
     by_name = {e["name"].casefold(): e for e in entries}
     for address, report in reports.items():
@@ -69,6 +69,11 @@ def join(listings, entries, reports, rejected=()):
             if label:
                 by_name[label.casefold()] = evidence
 
+    return by_address, by_name
+
+
+def join(listings, entries, reports, rejected=()):
+    by_address, by_name = indexes(entries, reports)
     rows = []
     for listing in listings:
         row = listing.copy()

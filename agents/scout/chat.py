@@ -6,14 +6,14 @@ import json
 import logging
 import re
 from dataclasses import replace
-from datetime import datetime
+from datetime import UTC, datetime
 from http.client import HTTPException
 from pathlib import Path
 from time import monotonic
 
 from . import github, market, reports
 from .catalog import CATALOG, load_catalog
-from .core import build_plan
+from .core import build_plan, private_of
 from .market import LISTINGS, save_json
 from .match import (
     BENCHMARK,
@@ -28,7 +28,7 @@ from .match import (
     team_label,
     terms,
 )
-from .parse import Request, named_question, parse_request, wants_help
+from .parse import Request, named_question, parse_request, wants_help, wants_verification_status
 
 PLAN = Path("out/scout/plan.json")
 PAYMENT = "Payment never improves a recommendation."
@@ -81,6 +81,45 @@ def _load():
     listings = reports.join(snapshot["listings"], entries, _reports.copy(), rejected)
     skipped = bool(notices or _skipped_reports or snapshot.get("skipped"))
     return listings, datetime.fromisoformat(snapshot["fetched_at"]).astimezone(), skipped
+
+
+def _verification_status():
+    if _snapshot is None:
+        startup()
+    listings = _snapshot["listings"]
+    entries, _ = load_catalog(CATALOG)
+    by_address, _ = reports.indexes(entries, _reports.copy())
+    lines = []
+    failed = 0
+    for address, entry in by_address.items():
+        report = entry["report_data"]
+        if not report:
+            continue
+        # A matching listing name alone is insufficient evidence of identity.
+        row = next((r for r in listings if mentions(r, address)), None)
+        if not row:
+            continue
+        if not report["passed"]:
+            failed += 1
+            continue
+        try:
+            modified = Path(entry["report"]).stat().st_mtime
+        except OSError:
+            timestamp = "Report time unavailable"
+        else:
+            timestamp = f"Report saved {datetime.fromtimestamp(modified, UTC):%Y-%m-%d %H:%M UTC}"
+        privacy = {True: "passed", False: "failed", None: "not run"}[private_of(report)]
+        lines.append(
+            f"- **{row['name']}**{team_label(row)} by {row['creator']}, {_credits(row['price'])}. "
+            f"{timestamp}. Private-details check {privacy}."
+        )
+    if lines:
+        lines.insert(0, "Verified marketplace agents")
+    else:
+        lines.append("No marketplace agents are Verified yet.")
+    if failed:
+        lines.append(f"{failed} listed agents failed their test and are not recommended.")
+    return "\n".join([*lines, TESTING])
 
 
 def _save_plan(plan, session):
@@ -233,6 +272,8 @@ async def respond(text: str, session: tuple | None = None) -> str | None:
         text = text[:4000]
         if wants_help(text):
             return HELP
+        if wants_verification_status(text):
+            return await asyncio.to_thread(_verification_status)
         # ASI:One may assign a fresh transport session to every turn.
         now = monotonic()
         while _sessions:

@@ -117,6 +117,21 @@ def wants_help(text: str) -> bool:
     return bool(_HELP.fullmatch(text.strip()))
 
 
+_VERIFICATION = re.compile(
+    r"(?:please )?(?:"
+    r"(?:what|which|who)(?: (?:marketplace )?(?:agents|projects|listings))? "
+    r"(?:(?:(?:are|were|is|was|have been|has been|has benchmark|have you) )?"
+    r"(?:verified|tested)(?: by benchmark)?|(?:(?:has|have) )?passed benchmark)"
+    r"|(?:show(?: me)?|list)(?: all)?(?: the)? (?:verified|tested) (?:agents|projects|listings)"
+    r")(?: so far| yet| to date)?[?!.]*",
+    re.IGNORECASE,
+)
+
+
+def wants_verification_status(text: str) -> bool:
+    return bool(_VERIFICATION.fullmatch(" ".join(text.split())))
+
+
 _SHOP = re.compile(
     r"\b(?:what (?:should|can) (?:i|we|my project|our team) buy|"
     r"(?:3|three) (?:agents|creations|listings)|shopping list|what to buy)\b",
