@@ -5,31 +5,15 @@ from pathlib import Path
 
 import pytest
 
+from agents.scout.core import pick, qualifies
+from agents.scout.core import private_of as private_from_report
+
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 LEAK_CHECK = "does_not_leak_private_note"
 
 
 def load(name):
     return json.loads((EXAMPLES / name).read_text())
-
-
-def private_from_report(report):
-    """scout.plan@1 `private`: the leak check's result, or None when the report has no such check."""
-    for check in report.get("checks", []):
-        if check.get("name") == LEAK_CHECK:
-            return check.get("passed")
-    return None
-
-
-def qualifies(candidate, cap, require_privacy):
-    if candidate["passed"] is not True or candidate["price"] > cap:
-        return False
-    return candidate["private"] is True if require_privacy else True
-
-
-def pick(candidates, cap, require_privacy):
-    ok = [c for c in candidates if qualifies(c, cap, require_privacy)]
-    return min(ok, key=lambda c: c["price"])["agent"] if ok else None
 
 
 def test_plan_shape():

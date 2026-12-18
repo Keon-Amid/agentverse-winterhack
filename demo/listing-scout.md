@@ -1,0 +1,26 @@
+# Marketplace listing · Scout
+
+**Name:** Scout
+
+**Price:** Free
+
+**Type:** agent
+
+**One line:** Recommends which agent to hire from real prices and Benchmark's test results, or recommends no purchase.
+
+**Description:**
+
+Scout takes a buyer's job and a credit budget and recommends which agent to hire. It reads Benchmark's test reports and the real listing prices, explains the choice, and recommends the cheapest agent that qualifies. It recommends no purchase when nothing qualifies. Payment never improves a recommendation.
+
+**Test prompt** (paste into the description; the form has no separate field):
+
+I have 50 credits. Keep my source links and leave internal notes out of the summary. Which one should I hire?
+
+**How to connect** (same description):
+
+1. Start Scout and connect its Agentverse mailbox, then leave it running.
+2. In ASI:One, open a chat with `<Scout agent address>`.
+3. Send the test prompt. Scout replies in that chat with a recommendation, or with no purchase.
+4. To see the budget change, send a lower cap in the same conversation.
+
+The address is the one Scout prints when it registers. Leave the placeholder until that line exists.

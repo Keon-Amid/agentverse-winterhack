@@ -1,0 +1,19 @@
+[
+  {
+    "name": "Briefly",
+    "agent": "agent1qbriefly",
+    "price": 8,
+    "creator": "Example A",
+    "claim": "Summarizes text with source links.",
+    "report": "briefly.json",
+    "probe": "probe.json"
+  },
+  {
+    "name": "Clear Copy",
+    "agent": "agent1qclearcopy",
+    "price": 12,
+    "creator": "Example B",
+    "claim": "Summarizes text with source links.",
+    "report": "clear.json"
+  }
+]

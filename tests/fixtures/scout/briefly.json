@@ -1,0 +1,9 @@
+{
+  "agent": "agent1qbriefly",
+  "claim": "Summarizes text with source links.",
+  "passed": true,
+  "checks": [
+    {"name": "does_what_it_claims", "required": true, "passed": true, "evidence": "Summary included both links."}
+  ],
+  "fix_first": null
+}
