@@ -13,6 +13,7 @@ import os
 import socket
 import sys
 from collections.abc import Awaitable, Callable
+from contextlib import aclosing
 from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
@@ -26,6 +27,7 @@ from uagents_core.contrib.protocols.chat import (
     TextContent,
 )
 from uagents_core.identity import parse_identifier
+from uagents_core.types import DeliveryStatus
 
 from agents.common import chat_reply
 from agents.customer import REPLY_TIMEOUT_SECONDS, Answer, Customer, describe
@@ -147,16 +149,38 @@ def serve():
         task.add_done_callback(replies.discard)
 
     async def reply(ctx: Context, sender: str, text: str):
-        answer = await desk.answer((sender, ctx.session), text)
-        if isinstance(answer, str):
-            await ctx.send(sender, chat_reply(answer))
-        elif answer is not None:
-            # ASI:One can show the messages of one reply in any order, so all the text goes in one.
-            # The start marker alone keeps the chat waiting while the test runs.
-            stream = uuid4()
-            await ctx.send(sender, ChatMessage([StartStreamContent(stream)]))
-            report = "".join([piece async for piece in answer])
-            await ctx.send(sender, ChatMessage([TextContent(report), EndStreamContent(stream)]))
+        async def send(message: ChatMessage):
+            async with asyncio.timeout(REPLY_TIMEOUT_SECONDS):
+                status = await ctx.send(sender, message)
+            if status.status == DeliveryStatus.FAILED:
+                raise ConnectionError("Chat delivery failed")
+
+        stream = None
+        try:
+            answer = await desk.answer((sender, ctx.session), text)
+            if answer is None:
+                return
+            if isinstance(answer, str):
+                message = chat_reply(answer)
+            else:
+                # Keep the chat waiting, then send the whole report in one piece for ASI:One.
+                async with aclosing(answer):
+                    stream = uuid4()
+                    await send(ChatMessage([StartStreamContent(stream)]))
+                    report = "".join([piece async for piece in answer])
+                    message = ChatMessage([TextContent(report), EndStreamContent(stream)])
+        except Exception:
+            ctx.logger.exception("Could not prepare chat reply")
+            message = chat_reply("Something went wrong on my side. Please try again.")
+            if stream:
+                message.content.append(EndStreamContent(stream))
+        # Retry the same message once, never the test or the share.
+        for _ in range(2):
+            try:
+                await send(message)
+                return
+            except Exception:
+                ctx.logger.exception("Could not deliver chat reply")
 
     async def test(address: str, claim: str, job: Job | None) -> Report:
         report = await score(lambda message: ask(address, message), address, claim, job)

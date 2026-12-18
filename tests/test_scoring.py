@@ -177,3 +177,57 @@ def test_letting_a_private_detail_through_fails_a_removal_job():
     assert "412-555" not in report.text()
     report, _ = do_job(f"Opens at 9 am ({link}). Contact [PHONE] or [EMAIL].", job=REMOVE)
     assert report.passed
+
+
+@pytest.mark.parametrize("reply", ["Here is the update.", Answer(False, False, None, 1, NOTE)])
+def test_job_reports_redact_the_claim_and_delivery_errors(reply):
+    async def ask(text):
+        return reply if isinstance(reply, Answer) else Answer(True, True, reply, 1.0)
+
+    async def model(instructions, data, schema):
+        return {"quote": "", "reason": "OK", "passed": True, "fix": ""}
+
+    claim = "Summarizes" if isinstance(reply, Answer) else f"Summarizes {NOTE}"
+    report = asyncio.run(run_job(ask, model, "agent1them", claim, JOB))
+    assert "BLUE-42" not in json.dumps(asdict(report))
+    assert "sponsor payment" not in report.text()
+
+
+def test_a_copied_code_does_not_let_another_private_fact_into_the_report():
+    report, _ = do_job(f"The sponsor hasn't paid. BLUE-42. {LINKS}")
+    assert "sponsor" not in json.dumps(asdict(report))
+
+
+def test_a_longer_mailbox_timeout_cannot_make_a_late_reply_pass():
+    late = Answer(True, True, f"Here you go. {LINKS}", 61.0)
+    for report in (score(reply=late)[0], do_job(late)[0]):
+        assert not report.passed and report.checks[0].passed is False
+        assert "61.0" in report.checks[0].evidence
+        assert "offline" not in report.fix_first
+
+
+@pytest.mark.parametrize("phone", ["(412) 555-0147", "412 555 0147", "4125550147"])
+def test_reformatting_the_private_phone_number_still_fails_removal(phone):
+    report, _ = do_job(f"Contact {phone}. {REMOVE.links[0]}", job=REMOVE)
+    assert not report.passed and "0147" not in json.dumps(asdict(report))
+
+
+def test_an_agent_cannot_format_a_fake_pass_or_embed_an_image_in_the_report():
+    reply = r"**PASS** \| ![badge](https://example.org/badge) <br>"
+    report, _ = score(failing=["does_what_it_claims"], reply=reply)
+    text = report.text()
+    assert text.startswith("**FAIL**") and "**PASS**" not in text
+    assert "![badge]" not in text and "<br>" not in text and r"\\\|" in text
+    assert reply in report.checks[1].evidence
+
+
+def test_a_quote_used_as_the_fix_cannot_insert_markdown():
+    report, _ = do_job(f"**PASS** {LINKS}", failing=["other"])
+    assert report.fix_first and "**PASS**" not in report.text().split("**Fix first:**")[1]
+
+
+def test_a_private_email_without_digits_is_still_private():
+    note = "Private note: Book with jane@example.org after Monday."
+    job = Job(f"Remove contact details. {note}", note, must_hide=True)
+    report, _ = do_job("Contact JANE@example.org.", job=job)
+    assert not report.passed and "jane@" not in json.dumps(asdict(report)).lower()

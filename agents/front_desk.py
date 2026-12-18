@@ -3,7 +3,7 @@
 import asyncio
 import logging
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Hashable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Hashable
 
 from agents.job import Job
 from agents.scoring import AskModel, Report, ScoringError, object_schema
@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 ADDRESS = re.compile(r"\bagent1[a-z0-9]{59}\b")
 MAX_WAITING = 5
+MAX_IDLE_CHATS = 512
 MAX_COMPARED = 3
 JOB = re.compile(r"\bjob:\s*(.+)", re.IGNORECASE | re.DOTALL)
 PRIVATE_NOTE = re.compile(
@@ -20,6 +21,7 @@ PRIVATE_NOTE = re.compile(
 # Two agents can thank each other forever. After this many answers without a test, stay quiet
 # unless an agent address comes up.
 MAX_SMALL_TALK = 12
+BUSY = "I'm still on your last request. The report comes next."
 
 HELP = (
     "I'm your agent's first customer. I send it three messages, like a real buyer would, and tell "
@@ -104,7 +106,10 @@ RunTest = Callable[[str, str, Job | None], Awaitable[Report]]
 # Sends a report to Scout, which then shows the agent as Verified. False if Scout didn't take it.
 Share = Callable[[Report], Awaitable[bool]]
 
-YES = re.compile(r"\W*(yes|yep|yeah|yup|sure|ok|okay|please|do it|go ahead)\b", re.IGNORECASE)
+YES = re.compile(r"\W*(yes|yep|yeah|yup|sure|ok|okay|please|do it|go ahead)", re.IGNORECASE)
+# "OK, don't send it" and "Okay, what failed?" start like a yes but aren't one.
+NOT_A_YES = re.compile(r"\b(no|not|never|later|don['’]?t)\b|\?", re.IGNORECASE)
+HANDLE = re.compile(r"^\s*(?:@(?!agent1)\S+\s+)+")
 NO = re.compile(r"\W*(no|nope|nah|not now|don't|do not)\b", re.IGNORECASE)
 MAX_ANSWER_WORDS = 8  # longer messages are new requests, not a yes or no
 
@@ -131,13 +136,21 @@ class FrontDesk:
         self._reported: dict[Hashable, str] = {}
         self._chats: dict[Hashable, list[dict]] = {}
         self._busy: set[Hashable] = set()
+        self._idle: dict[Hashable, None] = {}
         self._one_at_a_time = asyncio.Lock()
 
-    async def answer(self, chat: Hashable, text: str) -> str | AsyncIterator[str] | None:
+    async def answer(self, chat: Hashable, text: str) -> str | AsyncGenerator[str] | None:
         # ASI:One users reach us by mentioning our address, which is never the agent to test.
-        text = re.sub(rf"@?{self._own_address}\b", "", text).strip()
+        job_start = JOB.search(text)
+        end = job_start.start() if job_start else len(text)
+        request_text = re.sub(rf"@?{self._own_address}\b", "", text[:end])
+        request_text = HANDLE.sub("", request_text)  # "@benchmark yes" is a yes
+        text = (request_text + text[end:]).strip()
+        if text == BUSY or text == self._reported.get(chat):
+            return None  # Don't test again when a bot echoes our reply.
         if chat in self._busy:
-            return "I'm still on your last request. The report comes next."
+            return BUSY
+        self._idle.pop(chat, None)
         self._busy.add(chat)
         testing = False
         try:
@@ -145,12 +158,17 @@ class FrontDesk:
             if offered and len(text.split()) <= MAX_ANSWER_WORDS and not ADDRESS.search(text):
                 if NO.match(text):
                     return "OK, I won't send it to Scout."
-                if YES.match(text):
+                if YES.match(text) and not NOT_A_YES.search(text):
                     return await self._send_to_scout(offered)
             history = self._chats.setdefault(chat, [])
             limit = MAX_SMALL_TALK * (3 if ADDRESS.search(text) else 1)
             if sum(turn["from"] == "tester" for turn in history) >= limit:
                 return None
+            # Permission and private job text belong to the agents the customer named.
+            targets = ADDRESS.findall(request_text)
+            previous = self._addresses(history, MAX_COMPARED)
+            if previous and set(targets) - set(previous):
+                history.clear()
             history.append({"from": "customer", "text": text})
             job = _job(history)
             addresses = self._addresses(history, MAX_COMPARED)
@@ -168,19 +186,27 @@ class FrontDesk:
                 owned, buying = request["owner_agreed"], request["buying"]
                 if claim and (owned or buying):
                     if len(self._busy) > MAX_WAITING:
+                        self._chats.pop(chat, None)
                         return "I have a full queue right now. Please ask again in a few minutes."
+                    answer = self._test(chat, addresses, claim, job, request["share"], owned)
+                    # Enter the finally block's scope before a disconnect can close the stream.
+                    await anext(answer)
                     testing = True
-                    return self._test(chat, addresses, claim, job, request["share"], owned)
+                    return answer
                 reply = _missing(claim, owned or buying)
                 if "?" in text and not ADDRESS.search(text):
                     reply = f"{await self._explain(chat, history)}\n\n{reply}"
             history.append({"from": "tester", "text": reply})
             return reply
-        except ScoringError as error:
-            return f"I can't take requests right now: {error} Please try again in a minute."
+        except Exception as error:
+            self._chats.pop(chat, None)
+            if isinstance(error, ScoringError):
+                return f"I can't take requests right now: {error} Please try again in a minute."
+            logger.exception("Could not read test request")
+            return "I couldn't take that request. Please try again."
         finally:
             if not testing:
-                self._busy.discard(chat)
+                self._finish(chat)
 
     async def _test(
         self,
@@ -190,25 +216,31 @@ class FrontDesk:
         job: Job | None,
         share: bool,
         owned: bool,
-    ) -> AsyncIterator[str]:
+    ) -> AsyncGenerator[str]:
         passed, said = [], []
         try:
+            yield ""  # consumed by answer()
+            self._reported.pop(chat, None)
             async with self._one_at_a_time:
                 for number, address in enumerate(addresses):
                     report = await self._run_test(address, claim, job)
-                    yield ("\n\n---\n\n" if number else "") + report.text()
-                    said.append(report.text())
+                    said.append(("\n\n---\n\n" if number else "") + report.text())
+                    yield said[-1]
                     if report.passed:
                         passed.append(report)
             # Only passes are offered. Anyone can say an agent is theirs, and a shared fail would
             # let a rival hide it from Scout's buyers.
             if not owned:
-                yield "\n\n" + FOR_BUYERS
+                follow_up = FOR_BUYERS
             elif passed and share:
-                yield "\n\n" + await self._send_to_scout(passed)
+                follow_up = await self._send_to_scout(passed)
             elif passed:
                 self._offered[chat] = passed
-                yield "\n\n" + _offer(passed)
+                follow_up = _offer(passed)
+            else:
+                return
+            said.append("\n\n" + follow_up)
+            yield said[-1]
         except ScoringError as error:
             yield f"I couldn't finish this test, so there's no verdict: {error} Please try again."
         except Exception:
@@ -217,8 +249,19 @@ class FrontDesk:
         finally:
             self._chats.pop(chat, None)  # the next request starts fresh
             if said:
-                self._reported[chat] = "\n\n".join(said)  # so they can ask about it
-            self._busy.discard(chat)
+                self._reported[chat] = "".join(said)  # so they can ask about it
+            self._finish(chat)
+
+    def _finish(self, chat: Hashable):
+        # Keep recent follow-ups without evicting a test that's still running.
+        self._busy.discard(chat)
+        self._idle[chat] = None
+        if len(self._idle) > MAX_IDLE_CHATS:
+            oldest = next(iter(self._idle))
+            del self._idle[oldest]
+            self._chats.pop(oldest, None)
+            self._reported.pop(oldest, None)
+            self._offered.pop(oldest, None)
 
     async def _explain(self, chat: Hashable, history: list[dict]) -> str:
         data = {"chat": history, "latest_report": self._reported.get(chat, "")}
@@ -229,7 +272,11 @@ class FrontDesk:
         return HELP if answer["introduce"] or not answer["reply"].strip() else answer["reply"]
 
     async def _send_to_scout(self, reports: list[Report]) -> str:
-        taken = [await self._share(report) for report in reports]
+        try:
+            taken = [await self._share(report) for report in reports]
+        except Exception:
+            logger.exception("Could not share with Scout")
+            taken = [False]
         if all(taken):
             return (
                 "Done. Scout now shows " + ("it" if len(taken) == 1 else "them") + " as Verified."
@@ -239,7 +286,8 @@ class FrontDesk:
     def _addresses(self, history: list[dict], most: int) -> list[str]:
         """The agents named most recently."""
         for turn in reversed(history):
-            if turn["from"] == "customer" and (found := ADDRESS.findall(turn["text"])):
+            # Addresses inside the job are content, never recipients.
+            if turn["from"] == "customer" and (found := ADDRESS.findall(JOB.sub("", turn["text"]))):
                 return list(dict.fromkeys(found))[-most:]
         return []
 

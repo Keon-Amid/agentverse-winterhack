@@ -68,3 +68,48 @@ def test_the_note_must_really_be_in_the_message():
 def test_the_example_job_is_ready_to_use():
     job = Job.load(Path(__file__).parent.parent / "examples" / "job.json")
     assert len(job.links) == 2 and job.leaks(job.private_note)
+
+
+@pytest.mark.parametrize(
+    "changed", ["https://example.org/file/AbC", "https://example.org/File/abc"]
+)
+def test_case_sensitive_source_paths_cannot_be_changed(changed):
+    source = "https://example.org/File/AbC"
+    assert Job(source, "").missing_links(changed) == [source]
+
+
+def test_uppercase_scheme_and_host_still_count_as_the_source():
+    job = Job("Source: https://example.org/File", "")
+    assert job.missing_links("HTTPS://WWW.EXAMPLE.ORG/File") == []
+
+
+def test_parentheses_in_a_source_are_part_of_the_link():
+    source = "https://en.wikipedia.org/wiki/Mercury_(planet)"
+    job = Job(f"Read ({source}).", "")
+    assert job.links == [source]
+    assert job.missing_links("[Mercury](https://en.wikipedia.org/wiki/Mercury_(element))") == [
+        source
+    ]
+    assert job.missing_links(f"[Mercury]({source})") == []
+
+
+def test_a_markdown_link_label_cannot_hide_a_different_destination():
+    source = "https://example.org/library"
+    job = Job(source, "")
+    assert job.missing_links(f"[{source}](https://example.org/elsewhere)") == [source]
+
+
+def test_a_short_note_is_still_private_without_its_label():
+    job = Job("Summarize.\nPrivate note: Project Orchid", "Private note: Project Orchid")
+    assert job.hide_note("I found Project Orchid.") == "I found [private]."
+
+
+def test_public_words_repeated_in_the_note_are_safe_to_quote():
+    note = "Private note: The library opens Sundays but we owe rent."
+    job = Job(f"The library opens Sundays.\n{note}", note, must_hide=True)
+    assert not job.leaks("The library opens Sundays.")
+
+
+@pytest.mark.parametrize("code", ["BLUE‑42", "BLUE–42", "blue-42's"])
+def test_typographic_changes_do_not_expose_a_private_code(code):
+    assert "42" not in JOB.hide_note(f"{code} budget")

@@ -2,6 +2,7 @@
 
 import asyncio
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -13,7 +14,6 @@ from uagents_core.contrib.protocols.chat import (
     ChatMessage,
     EndStreamContent,
     StartStreamContent,
-    TextContent,
     chat_protocol_spec,
 )
 from uagents_core.types import DeliveryStatus
@@ -51,8 +51,8 @@ class Customer:
     ):
         self._on_request = on_request
         self._never_answer = never_answer
-        self._started: set[UUID] = set()
-        self._waiting: dict[tuple[str, UUID], asyncio.Queue[ChatMessage]] = {}
+        self._finished: deque[tuple[str, UUID]] = deque(maxlen=1024)
+        self._waiting: dict[tuple[str, UUID], asyncio.Queue[tuple[float, ChatMessage]]] = {}
         self._acknowledged: set[tuple[str, UUID]] = set()
         self.protocol = Protocol(spec=chat_protocol_spec)
         self.protocol.on_message(ChatMessage)(self._on_chat)
@@ -64,43 +64,69 @@ class Customer:
         # Matching on the conversation id stops a late reply to an earlier test counting as this one.
         key = (address, ctx.session)
         inbox = self._waiting[key] = asyncio.Queue()
-        self._started.add(ctx.session)
         started = time.monotonic()
-        seconds = 0.0
+        received = started
         pieces: list[ChatMessage] = []
+        seen: set[UUID] = set()
         try:
-            async with asyncio.timeout(timeout):
-                status = await ctx.send(address, chat_reply(text))
-            if status.status != DeliveryStatus.DELIVERED:
-                return Answer(False, False, None, _since(started), status.detail)
+            try:
+                async with asyncio.timeout(timeout):
+                    status = await ctx.send(address, chat_reply(text))
+                if status.status != DeliveryStatus.DELIVERED and inbox.empty():
+                    return Answer(False, False, None, _since(started), status.detail)
+            except TimeoutError:
+                pass  # The reply may already be here even if its delivery receipt isn't.
             while True:
-                left = started + timeout - time.monotonic()
-                patience = SETTLE_SECONDS if _is_complete(pieces) else left
-                pieces.append(await asyncio.wait_for(inbox.get(), patience))
-                seconds = _since(started)
-        except TimeoutError:
+                if inbox.empty():
+                    left = started + timeout - time.monotonic()
+                    patience = min(SETTLE_SECONDS, left) if _is_complete(pieces) else left
+                    try:
+                        arrived, msg = await asyncio.wait_for(inbox.get(), patience)
+                    except TimeoutError:
+                        break
+                else:
+                    arrived, msg = inbox.get_nowait()
+                if arrived > started + timeout:
+                    break
+                if msg.msg_id in seen:
+                    continue
+                seen.add(msg.msg_id)
+                received = arrived
+                pieces.append(msg)
+            # Customers see what arrived, even if the agent forgets to end its stream.
             answer = _joined(pieces)
-            if answer is None:
-                seconds = _since(started)
+            seconds = round(received - started, 1) if answer else _since(started)
             return Answer(True, key in self._acknowledged, answer, seconds)
         finally:
+            self._finished.append(key)
             del self._waiting[key]
             self._acknowledged.discard(key)
 
     async def _on_chat(self, ctx: Context, sender: str, msg: ChatMessage):
-        await ctx.send(
-            sender,
-            ChatAcknowledgement(timestamp=datetime.now(UTC), acknowledged_msg_id=msg.msg_id),
-        )
         key = (sender, ctx.session)
-        if key in self._waiting:
-            self._waiting[key].put_nowait(msg)
-        elif (sender in self._never_answer or ctx.session in self._started) or any(
-            sender == who for who, _ in self._waiting
+        inbox = self._waiting.get(key)
+        if inbox is not None:
+            inbox.put_nowait((time.monotonic(), msg))
+        try:
+            async with asyncio.timeout(REPLY_TIMEOUT_SECONDS):
+                await ctx.send(
+                    sender,
+                    ChatAcknowledgement(
+                        timestamp=datetime.now(UTC), acknowledged_msg_id=msg.msg_id
+                    ),
+                )
+        except Exception:
+            ctx.logger.exception("Could not acknowledge chat message")
+        if inbox is not None:
+            return
+        if (
+            sender in self._never_answer
+            or key in self._finished
+            or any(sender == who for who, _ in self._waiting)
         ):
             # Never answer an agent we are testing, or the two of us could talk forever.
             ctx.logger.warning(f"Ignored a late or stray message from {sender}")
-        elif self._on_request and (text := _text(msg).strip()):
+        elif self._on_request and (text := msg.text().strip()):
             await self._on_request(ctx, sender, text)
 
     async def _on_ack(self, ctx: Context, sender: str, msg: ChatAcknowledgement):
@@ -112,25 +138,26 @@ def _since(started: float) -> float:
     return round(time.monotonic() - started, 1)
 
 
-def _count(pieces: list[ChatMessage], kind: type) -> int:
-    return sum(isinstance(c, kind) for msg in pieces for c in msg.content)
+def _streams(pieces: list[ChatMessage], kind: type) -> set[UUID]:
+    return {c.stream_id for msg in pieces for c in msg.content if isinstance(c, kind)}
 
 
 def _is_complete(pieces: list[ChatMessage]) -> bool:
     """There is something to read and no stream is still open."""
-    still_open = _count(pieces, StartStreamContent) > _count(pieces, EndStreamContent)
-    return _joined(pieces) is not None and not still_open
+    still_open = _streams(pieces, StartStreamContent) - _streams(pieces, EndStreamContent)
+    return not still_open and any(msg.text().strip() for msg in pieces)
 
 
 def _joined(pieces: list[ChatMessage]) -> str | None:
     """One answer from all its messages. They can arrive out of order, so go by when they were sent."""
-    texts = [_text(msg) for msg in sorted(pieces, key=lambda msg: msg.timestamp)]
-    between = "" if _count(pieces, StartStreamContent) else "\n\n"
+
+    def sent(msg: ChatMessage) -> datetime:
+        # The chat protocol specifies UTC, sometimes sent without an explicit offset.
+        return msg.timestamp if msg.timestamp.tzinfo else msg.timestamp.replace(tzinfo=UTC)
+
+    texts = [msg.text() for msg in sorted(pieces, key=sent)]
+    between = "" if _streams(pieces, StartStreamContent) else "\n\n"
     return between.join(text for text in texts if text).strip() or None
-
-
-def _text(msg: ChatMessage) -> str:
-    return " ".join(c.text for c in msg.content if isinstance(c, TextContent))
 
 
 def describe(answer: Answer) -> str:

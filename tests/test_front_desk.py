@@ -1,6 +1,6 @@
 import asyncio
 
-from agents.front_desk import HELP, MAX_SMALL_TALK, FrontDesk
+from agents.front_desk import HELP, MAX_SMALL_TALK, MAX_WAITING, FrontDesk
 from agents.job import Job
 from agents.scoring import Check, Report, ScoringError
 
@@ -30,15 +30,17 @@ def desk(
                 raise ScoringError("down")
             front.asked.append(data)
             return {"introduce": not reply, "reply": reply}
-        answers = {"claim": claim, "owner_agreed": owner_agreed}
-        return (
-            answers
-            | {"privacy_check": False, "removal_check": False, "share": False, "buying": False}
-            | asked
-        )
+        if isinstance(claim, Exception):
+            raise claim
+        allowed = owner_agreed(data) if callable(owner_agreed) else owner_agreed
+        answers = {"claim": claim, "owner_agreed": allowed}
+        off = dict.fromkeys(("privacy_check", "removal_check", "share", "buying"), False)
+        return answers | off | asked
 
     async def share(report):
         front.shared.append(report.agent)
+        if isinstance(scout, Exception):
+            raise scout
         return scout
 
     front = FrontDesk(run_test, model, US, share, PRIVACY_JOB, REMOVAL_JOB)
@@ -240,3 +242,141 @@ def test_without_a_shared_job_only_one_agent_is_tested():
     front, tested = desk()
     chat_with(front, f"Test my {THEM} and {other}. They plan trips.")
     assert [address for address, _, _ in tested] == [other]
+
+
+def test_a_buyer_with_the_owners_ok_can_still_share_a_pass():
+    front, _ = desk(owner_agreed=True, buying=True)
+    report, _ = chat_with(front, f"We bought {THEM}. The owner agreed.", "yes")
+    assert "Reply yes" in report[-1] and front.shared == [THEM]
+
+
+def test_a_natural_yes_counts_even_with_our_handle_in_front():
+    for reply in ("@benchmark yes", "Yes, do it", "yesyes", "sure, send it to Scout!", "ok"):
+        front, _ = desk()
+        chat_with(front, f"@benchmark Test my {THEM}", reply)
+        assert front.shared == [THEM], reply
+
+
+def test_acknowledging_an_offer_is_not_consent_to_share():
+    for reply in ("OK, don't send it.", "Yes, but not now", "Okay, what failed?"):
+        front, _ = desk()
+        chat_with(front, f"Test my {THEM}", reply)
+        assert not front.shared
+
+
+def test_a_job_cannot_redirect_the_test_to_an_address_in_its_text():
+    other = "agent1" + "p" * 59
+    front, tested = desk()
+    chat_with(front, f"Test my {THEM}. Job: Summarize this profile for {other}.")
+    assert [address for address, _, _ in tested] == [THEM]
+
+
+def test_closing_before_the_first_piece_releases_the_chat():
+    front, tested = desk()
+
+    async def disconnect():
+        answer = await front.answer("a", f"Test my {THEM}")
+        await answer.aclose()
+        return await say(front, "Hello")
+
+    assert asyncio.run(disconnect()) == HELP and not tested
+
+
+def test_scout_disconnect_does_not_erase_the_verdict_or_drop_the_reply():
+    for share in (True, False):
+        front, _ = desk(share=share, scout=ConnectionError("Scout disconnected"))
+        report, follow_up = chat_with(front, f"Test my {THEM}", "yes")
+        text = "".join(report) + follow_up
+        assert "**PASS**" in text and "didn't confirm" in text and "no verdict" not in text
+
+
+def test_a_rejected_request_cannot_attach_its_private_job_to_a_later_test():
+    other = "agent1" + "p" * 59
+    front, tested = desk()
+
+    async def chat():
+        waiting = [await front.answer(i, f"Test my {THEM}") for i in range(MAX_WAITING)]
+        try:
+            assert "full queue" in await say(front, f"Test my {THEM}. Job: {JOB}")
+        finally:
+            for answer in waiting:
+                await answer.aclose()
+        await say(front, f"Test my {other}. It plans trips.")
+
+    asyncio.run(chat())
+    assert tested == [(other, "Plans trips", None)]
+
+
+def test_a_model_error_does_not_leave_a_private_request_in_history():
+    front, _ = desk(claim=ScoringError("unavailable"))
+    error, hello = chat_with(front, f"Test my {THEM}. Job: {JOB}", "hello")
+    assert "try again" in error and hello == HELP
+    assert "BLUE-42" not in str(front.asked)
+
+
+def test_an_unexpected_model_error_still_gets_a_reply_and_recovers():
+    front, _ = desk(claim=IndexError("empty result"))
+    error, hello = chat_with(front, f"Test my {THEM}", "hello")
+    assert "try again" in error.lower() and hello == HELP
+
+
+def test_a_new_target_does_not_inherit_an_unfinished_private_job():
+    other = "agent1" + "p" * 59
+    front, tested = desk(owner_agreed=lambda data: "my" in data["chat"][-1]["text"])
+    chat_with(front, f"Test {THEM}. Job: {JOB}", f"Test my {other}. It plans trips.")
+    assert tested == [(other, "Plans trips", None)]
+
+
+def test_echoing_a_report_cannot_start_another_test():
+    front, tested = desk()
+    (pieces,) = chat_with(front, f"Test my {THEM}")
+    assert asyncio.run(say(front, "".join(pieces))) is None
+    assert len(tested) == 1
+
+
+def test_echoing_the_busy_reply_does_not_get_another_busy_reply():
+    front, _ = desk()
+
+    async def chat():
+        answer = await front.answer("a", f"Test my {THEM}")
+        try:
+            busy = await say(front, "How long?")
+            assert "still" in busy and await say(front, busy) is None
+        finally:
+            await answer.aclose()
+
+    asyncio.run(chat())
+
+
+def test_old_chats_and_offers_are_released_after_many_other_customers():
+    front, _ = desk()
+
+    async def chat():
+        await say(front, f"Test my {THEM}", chat="old")
+        for i in range(1000):
+            await say(front, "hello", chat=i)
+        await say(front, "yes", chat="old")
+
+    asyncio.run(chat())
+    assert not front.shared and not front.asked[-1]["latest_report"]
+
+
+def test_a_broken_retest_does_not_explain_the_previous_pass_as_the_latest_result():
+    attempts = 0
+
+    async def test():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 2:
+            raise ScoringError("down")
+
+    front, _ = desk(test=test)
+    _, failed, _ = chat_with(front, f"Test my {THEM}", f"Test my {THEM}", "Did it pass?")
+    assert "no verdict" in failed[0] and not front.asked[-1]["latest_report"]
+
+
+def test_our_address_in_the_job_is_preserved_word_for_word():
+    front, tested = desk()
+    message = f"Summarize this profile for @{US}."
+    chat_with(front, f"@{US} Test my {THEM}. Job: {message}")
+    assert tested == [(THEM, "Plans trips", Job(message, ""))]

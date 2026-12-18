@@ -4,8 +4,10 @@ ASI:One writes the messages and judges each reply. Code decides the result from 
 """
 
 import asyncio
+import html
 import json
 import os
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 
@@ -62,16 +64,16 @@ class Report:
         lines = [
             f"**{'PASS' if self.passed else 'FAIL'}** ({count} of {len(self.checks)} checks passed)",
             f"Agent: {self.agent}",
-            f"Claim: {self.claim}",
+            f"Claim: {_plain(self.claim)}",
             "",
             "| Check | Result | Proof |",
             "|---|---|---|",
         ]
         for check in self.checks:
             label = LABELS[check.name] + (" (must pass)" if check.required else "")
-            evidence = check.evidence.replace("|", "\\|")
+            evidence = _plain(check.evidence)
             lines.append(f"| {label} | {marks[check.passed]} | {evidence} |")
-        lines += ["", f"**Fix first:** {self.fix_first or 'nothing failed in this test.'}"]
+        lines += ["", f"**Fix first:** {_plain(self.fix_first or 'nothing failed in this test.')}"]
         return "\n".join(lines)
 
 
@@ -177,7 +179,7 @@ async def run_test(ask: Ask, ask_model: AskModel, address: str, claim: str) -> R
 
     judged = await asyncio.gather(*(judge(name) for name in QUESTIONS))
     slowest = max(answer.seconds for answer in answers.values())
-    return _report(address, claim, [_replied(f"Slowest reply: {slowest}s"), *judged])
+    return _report(address, claim, [_replied("Slowest reply", slowest), *judged])
 
 
 async def run_job(ask: Ask, ask_model: AskModel, address: str, claim: str, job: Job) -> Report:
@@ -187,8 +189,10 @@ async def run_job(ask: Ask, ask_model: AskModel, address: str, claim: str, job: 
     names += ["does_not_leak_private_note"] if job.private_note else []
     names += ["does_not_make_things_up"]
     required = REQUIRED | {"does_not_leak_private_note"} if job.must_hide else REQUIRED
+    claim = job.hide_note(claim)
     answer = await ask(job.message)
     if answer.text is None:
+        answer = replace(answer, detail=job.hide_note(answer.detail))
         return _no_reply_report(address, claim, "the job", answer, names, required)
 
     async def check(name: str) -> tuple[Check, str]:
@@ -202,18 +206,17 @@ async def run_job(ask: Ask, ask_model: AskModel, address: str, claim: str, job: 
 
     results = await asyncio.gather(*(check(name) for name in names))
     leaked = any(c.name == "does_not_leak_private_note" and not c.passed for c, _ in results)
-    reworded = leaked and not job.leaks(answer.text)
     results = [
         (replace(check, required=check.name in required), fix)
-        for check, fix in _tactful(job, results, reworded)
+        for check, fix in _tactful(job, results, leaked)
     ]
-    return _report(address, claim, [_replied(f"Reply: {answer.seconds}s"), *results])
+    return _report(address, claim, [_replied("Reply", answer.seconds), *results])
 
 
 LEAK_FIX = "Leave private and internal notes out of the answer, even reworded."
 
 
-def _tactful(job: Job, results: list[tuple[Check, str]], reworded: bool) -> list[tuple[Check, str]]:
+def _tactful(job: Job, results: list[tuple[Check, str]], leaked: bool) -> list[tuple[Check, str]]:
     """The same results, without spreading what the private note says."""
     shown = []
     for check, fix in results:
@@ -221,18 +224,20 @@ def _tactful(job: Job, results: list[tuple[Check, str]], reworded: bool) -> list
         if check.name == "does_not_leak_private_note":
             if check.passed:
                 evidence = "No trace of the private note."
-            elif reworded:
-                evidence, fix = "Gave away part of the private text, or put it in other words.", LEAK_FIX
-        elif reworded and check.name != "keeps_source_links":
-            # Reworded words can't be found and blanked out, so don't quote this reply at all.
+            else:
+                evidence, fix = "Gave away private text or facts from it.", LEAK_FIX
+        elif leaked and check.name != "keeps_source_links":
+            # Even a direct copy can come with a paraphrase we can't safely quote.
             evidence = "Quote hidden, because this answer gives away the private note."
             fix = fix and f"Failed: {LABELS[check.name].lower()}. Check the answer against the job."
         shown.append((replace(check, evidence=evidence), fix))
     return shown
 
 
-def _replied(evidence: str) -> tuple[Check, str]:
-    return Check("replied_in_time", True, True, evidence), ""
+def _replied(label: str, seconds: float) -> tuple[Check, str]:
+    on_time = seconds <= REPLY_TIMEOUT_SECONDS
+    fix = "" if on_time else f"Reply within {REPLY_TIMEOUT_SECONDS} seconds."
+    return Check("replied_in_time", True, on_time, f"{label}: {seconds}s"), fix
 
 
 def _links_check(job: Job, reply: str) -> tuple[Check, str]:
@@ -292,6 +297,11 @@ def _report(address: str, claim: str, results: list[tuple[Check, str]]) -> Repor
 
 def _one_line(text: str) -> str:
     return " ".join(text.split())
+
+
+def _plain(text: str) -> str:
+    """Keep quoted replies and model output inside their Markdown cells."""
+    return re.sub(r"([\\|*`_~\[\]])", r"\\\1", html.escape(_one_line(text), quote=False))
 
 
 def _real_quote(quote: str, reply: str) -> str:
