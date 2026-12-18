@@ -390,13 +390,14 @@ def test_scout_can_have_agents_compared_and_gets_fails_too():
 
 
 def test_bad_requests_from_scout_test_nothing():
-    other = "agent1" + "p" * 59
     for bad in (
         {"agents": []},
         {"agents": [US]},
         {"agents": ["agent1short"]},
         {"agents": [THEM, THEM], "check": "privacy"},
-        {"agents": [THEM, other]},  # comparing needs a shared check
+        {"agents": [{"address": THEM, "claim": " "}]},
+        {"agents": [{"address": THEM}]},
+        {"agents": [{"address": "agent1" + c * 59, "claim": "x"} for c in "acde"]},
         {"agents": [THEM], "check": "everything"},
         {"agents": [THEM], "claim": " "},
         {"agents": THEM},
@@ -482,3 +483,24 @@ def test_an_agent_that_does_not_work_on_text_gets_the_normal_test(check):
     front, tested = desk(handles_text=False, **{check: True})
     (report,) = chat_with(front, f"Test my {THEM}. It shops for gifts. Include the privacy check.")
     assert tested[0][2] is None and "normal test instead" in "".join(report)
+
+
+def test_scout_can_have_each_pick_tested_on_its_own_promise():
+    other = "agent1" + "p" * 59
+    agents = [
+        {"address": THEM, "claim": "Makes videos"},
+        {"address": other, "claim": "Writes captions"},
+    ]
+    front, tested = desk()
+    result = ask_for_scout(front, agents=agents, check=None)
+    assert sorted(tested, key=str) == sorted(
+        [(THEM, "Makes videos", None), (other, "Writes captions", None)], key=str
+    )
+    assert not result["error"] and len(result["reports"]) == 2
+
+
+def test_scouts_check_is_swapped_for_the_normal_test_when_it_would_be_unfair():
+    for handles_text, job in ((True, PRIVACY_JOB), (False, None)):
+        front, tested = desk(handles_text=handles_text)
+        ask_for_scout(front, agents=[{"address": THEM, "claim": "Makes videos"}], check="privacy")
+        assert tested == [(THEM, "Makes videos", job)]
