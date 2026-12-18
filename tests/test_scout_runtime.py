@@ -131,7 +131,7 @@ def test_sender_persistence_and_ranking():
     assert send(text) == f"Recorded: {ADDRESS} passed"
     path = reports.REPORTS / f"{ADDRESS}.json"
     assert json.loads(path.read_text()) == data
-    assert "**Studio** by River, 15 credits. Passed Benchmark." in chat.handle(ASK)
+    assert "**Studio** by River, 15 credits. Tested by Benchmark." in chat.handle(ASK)
     chat._reports.clear()
     chat.startup()
     path.unlink()
@@ -152,7 +152,7 @@ def test_name_only_when_no_address(key):
     assert send(json.dumps(report(**{key: "sTuDiO"}))) == f"Recorded: {ADDRESS} passed"
     assert "Not tested" in chat.handle(ASK)
     send(json.dumps(report(**{key: "BOOTH"})))
-    assert "**Booth** by River, 15 credits. Passed Benchmark" in chat.handle(ASK)
+    assert "**Booth** by River, 15 credits. Tested by Benchmark" in chat.handle(ASK)
     assert json.loads(chat.PLAN.read_text())["candidates"][0]["agent"] == ADDRESS
 
 
@@ -475,3 +475,23 @@ def test_adapter_with_fake_transport(monkeypatch):
         assert buyer.send.await_args.args[1].content[0].text.startswith("“clean”")
 
     asyncio.run(run())
+
+
+def test_two_badge_levels_and_owner_report_is_kept():
+    send(json.dumps(report(requested_by="buyer")))
+    assert "Tested by Benchmark" in chat.handle(ASK)
+    status = chat.handle("which agents are verified?")
+    assert "No marketplace agents are Verified yet." in status
+    assert "Tested by Benchmark (a buyer asked for the test, and it passed)" in status
+    send(json.dumps(report(requested_by="owner")))
+    assert "Verified by Benchmark" in chat.handle(ASK)
+    status = chat.handle("which agents are verified?")
+    assert "Verified by Benchmark (the owner asked for the test)" in status
+    assert "No marketplace agents are Verified yet." not in status
+    assert send(json.dumps(report(requested_by="buyer", passed=True))).startswith("Kept:")
+    assert "Verified by Benchmark" in chat.handle(ASK)
+    assert send(json.dumps(report(requested_by="stranger"))) is None
+
+
+def test_a_verified_agent_request_is_still_a_job():
+    assert "Verified yet" not in chat.handle("I need a verified agent for translation, 20 credits")

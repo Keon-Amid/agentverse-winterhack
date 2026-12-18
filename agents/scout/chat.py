@@ -89,7 +89,7 @@ def _verification_status():
     listings = _snapshot["listings"]
     entries, _ = load_catalog(CATALOG)
     by_address, _ = reports.indexes(entries, _reports.copy())
-    lines = []
+    verified, tested = [], []
     failed = 0
     for address, entry in by_address.items():
         report = entry["report_data"]
@@ -109,14 +109,17 @@ def _verification_status():
         else:
             timestamp = f"Report saved {datetime.fromtimestamp(modified, UTC):%Y-%m-%d %H:%M UTC}"
         privacy = {True: "passed", False: "failed", None: "not run"}[private_of(report)]
-        lines.append(
+        level = verified if report.get("requested_by") == "owner" else tested
+        level.append(
             f"- **{row['name']}**{team_label(row)} by {row['creator']}, {_credits(row['price'])}. "
             f"{timestamp}. Private-details check {privacy}."
         )
-    if lines:
-        lines.insert(0, "Verified marketplace agents")
+    if verified:
+        lines = ["Verified by Benchmark (the owner asked for the test)", *verified]
     else:
-        lines.append("No marketplace agents are Verified yet.")
+        lines = ["No marketplace agents are Verified yet."]
+    if tested:
+        lines += ["", "Tested by Benchmark (a buyer asked for the test, and it passed)", *tested]
     if failed:
         lines.append(f"{failed} listed agents failed their test and are not recommended.")
     return "\n".join([*lines, TESTING])
@@ -142,6 +145,9 @@ async def _record(text, sender, purchases=None):
     async with _record_lock:
         if _snapshot is None:
             await asyncio.to_thread(startup)
+        kept = _reports.get(report["agent"]) or {}
+        if kept.get("requested_by") == "owner" and report.get("requested_by") != "owner":
+            return f"Kept: {report['agent']} already has a report its owner asked for"
         await asyncio.to_thread(save_json, path, report)
         if purchases and _reports.get(report["agent"]) != report:
             purchases.spawn(purchases.record(report, _snapshot["listings"]))
@@ -173,9 +179,18 @@ def _lookup(name, listings):
     return None
 
 
+def _badge(passed, report=None):
+    """Owner-requested passes are Verified; a pass a buyer asked for is Tested."""
+    if passed is not True:
+        return None
+    owner = (report or {}).get("requested_by") == "owner"
+    return "Verified by Benchmark" if owner else "Tested by Benchmark"
+
+
 def _details(row, answered):
     passed = (row.get("report_data") or {}).get("passed")
-    status = {True: "Passed Benchmark", False: "Failed Benchmark", None: "Not tested by Benchmark"}
+    status = {False: "Failed Benchmark", None: "Not tested by Benchmark"}
+    status[True] = _badge(True, row.get("report_data"))
     blocks = [
         (
             f"**{_short_name(row['name'])}**{team_label(row)} by {row['creator']}, "
@@ -217,7 +232,7 @@ def _reply(request, plan, listings, fetched, skipped, *, general=False):
         blocks.append(f"{intro}. {summary}")
     labels = {(row["name"], row["creator"]): team_label(row) for row in listings}
     for c in picks:
-        badge = "Passed Benchmark" if c["passed"] is True else "Not tested"
+        badge = _badge(c["passed"], _reports.get(c.get("agent") or "")) or "Not tested"
         name = _short_name(c["name"])
         label = labels[c["name"], c["creator"]]
         creator = " ".join(c["creator"].split())[:35]

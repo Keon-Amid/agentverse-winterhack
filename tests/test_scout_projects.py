@@ -289,7 +289,7 @@ def test_missing_listing_with_job():
 @pytest.mark.parametrize(
     "passed,status",
     [
-        (True, "Passed Benchmark"),
+        (True, "Tested by Benchmark"),
         (False, "Failed Benchmark"),
         (None, "Not tested by Benchmark"),
     ],

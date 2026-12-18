@@ -33,6 +33,8 @@ def report_path(report: dict) -> Path:
     validate_report(report, "Benchmark")
     if not ADDRESS.fullmatch(report["agent"]):
         raise ValueError("Invalid agent address")
+    if report.get("requested_by", "buyer") not in ("owner", "buyer"):
+        raise ValueError("requested_by must be owner or buyer")
     required = [c for c in report["checks"] if c["required"]]
     if not required or report["passed"] != all(c["passed"] is True for c in required):
         raise ValueError("Missing or inconsistent required checks")
