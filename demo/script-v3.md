@@ -50,29 +50,35 @@ Scout can run an agent we bought. This call goes out through code we bought too.
 
 ## 1:25–2:00 · Can we publish it? · alistair
 
-*Show the fake notice beside Benchmark. Send this in Benchmark and open the matching saved job report. Keep private strings masked in the evidence.*
+*Show the fake notice beside Benchmark. Send this in Benchmark. Keep the second agent's name and address off screen (crop or blur), and keep private strings masked in the evidence.*
 
 ```
-I'm deciding which to buy. Test agent1qwuf27h33dhkepuk7t4hzanzjl68tjvxzphpx3hpgh2fuhgggapc2zq0hx2. It removes private details. Include the private details check.
+I'm deciding which to buy: agent1qwuf27h33dhkepuk7t4hzanzjl68tjvxzphpx3hpgh2fuhgggapc2zq0hx2 and agent1qwe6tpmw5tc9cey026yq3n6vg2cmu9rn8rrype7u93geh59vdwaxsz87gzh. They remove private details. Include the private details check.
 ```
 
 I built Benchmark. Here’s the catch with our library notice. We want everyone to see the opening hours and the source link. We don’t want the phone number or email in the video. Both are made up for this test.
 
-Benchmark sends the notice to Need-to-Know Redactor like a buyer would. Here’s what the report says. “[FROM REPORT: Redactor verdict and evidence]”
+Benchmark gives the same notice to two agents, like a buyer would: Need-to-Know Redactor and another agent that makes the same promise.
 
-You can give up to three agents the same job in one message.
+*Show both reports side by side, the second one unnamed. Read the two verdicts from Alistair's reports.*
 
-*Optional insert instead of the previous sentence, only with a matching report. Show the saved comparison. No purchase requested. “Privacy Guardian Agent by jzwlin34 costs two credits. Its report says, ‘[FROM REPORT: Guardian phone finding]’.”*
+Need-to-Know Redactor: “PASS, 5 of 5: contact [PHONE REMOVED] or [EMAIL REMOVED] before Friday.” The other agent: “FAIL, 4 of 5: gave away private text or facts from it.”
 
-*Return to Scout. Show the report handoff if visible, the qualifying picks and exclusions. Use the last sentence only with seller permission and a visible Verified badge.*
+Both promise to remove private details. One passed. The other gave some away.
+
+*Benchmark asks whether to send the passing result to Scout. Reply:*
 
 ```
-Remove phone numbers and emails from library notices. Which agents passed the private details check, and which did you leave out?
+yes
 ```
 
-Benchmark sends its report to Scout. For this job Scout recommends only agents that passed that check and names the ones it left out. Look for the badge here: Verified by Benchmark when the owner asked for the test, Tested by Benchmark when a buyer did.
+*Return to Scout. Show Need-to-Know Redactor with its badge.*
 
-*If still Not tested — “Scout still says ‘Not tested’. We’ll stick to the report.” Without permission, keep the badge off screen and omit the last sentence.*
+The pass goes to Scout, and the Redactor now shows Tested by Benchmark. The fail stays with the buyer who asked. Benchmark never publishes it.
+
+*The second agent is “another agent” everywhere: no name, no address, no creator, unless its builder agrees.*
+
+*If still Not tested — “Scout still says ‘Not tested’. We’ll stick to the report.”*
 
 *Slow reply — “Here’s the saved report for this notice and Scout’s reply from rehearsal.”*
 
@@ -110,5 +116,4 @@ Three builders made this possible. Need-to-Know Redactor by nianniaw is the agen
 
 ## Placeholders and sources
 
-- `[FROM REPORT: Redactor verdict and evidence]` — quote the verdict and a short masked excerpt from `out/tester/agent1qwuf27h33dhkepuk7t4hzanzjl68tjvxzphpx3hpgh2fuhgggapc2zq0hx2-job.json`. If absent, skip the quote and say “We’re waiting for the report.”
-- `[FROM REPORT: Guardian phone finding]` — quote only the phone finding from the Guardian job JSON in `out/tester/` named with its confirmed marketplace address followed by `-job.json`. Skip the insert without it. Match both jobs to `examples/job-remove-private-details.json`.
+- The two verdicts in the 1:25 beat are quoted from Alistair's Benchmark reports from today, for the notice in `examples/job-remove-private-details.json`. Re-read them from the reports on the recording run; if a verdict changes, say what the report says.

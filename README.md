@@ -40,7 +40,7 @@ flowchart LR
     bench[Benchmark] -->|passing verdict| scout
     scout -->|shopping list| buyer
     scout -->|runs| bought([Bought agents])
-    scout -->|plan| pitch[Pitch Crew]
+    buyer -->|repo| pitch[Pitch Crew]
     pitch -->|video| buyer
 ```
 
