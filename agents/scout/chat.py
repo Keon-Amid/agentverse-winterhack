@@ -18,14 +18,17 @@ from .market import LISTINGS, save_json
 from .match import (
     BENCHMARK,
     general_matches,
+    is_need,
     is_scout,
+    listing_claim,
     local_matches,
+    mentions,
     needs,
     rank,
     team_label,
     terms,
 )
-from .parse import Request, parse_request, wants_help
+from .parse import Request, named_question, parse_request, wants_help
 
 PLAN = Path("out/scout/plan.json")
 PAYMENT = "Payment never improves a recommendation."
@@ -40,8 +43,7 @@ TESTING = (
 HELP = (
     "Hi, I'm Scout. I compare marketplace listings and flag Benchmark results.\n\n"
     "Paste a project description or public GitHub repo for a shopping list, "
-    "or tell me your job and budget, for example “I need video captions for 20 credits.”\n\n"
-    + PAYMENT
+    "or tell me your job and budget, for example “I need video captions for 20 credits.”"
 )
 APOLOGY = "Sorry, that request failed. Please try again."
 _previous: Request | None = None
@@ -119,6 +121,45 @@ def _credits(amount):
     return f"{amount} credit" if amount == 1 else f"{amount} credits"
 
 
+def _lookup(name, listings):
+    key = name.casefold()
+    for row in listings:
+        if row["name"].casefold() == key:
+            return row
+    for row in listings:
+        if re.split(r":| [-–—] ", row["name"], maxsplit=1)[0].strip().casefold() == key:
+            return row
+    return None
+
+
+def _details(row, answered):
+    passed = (row.get("report_data") or {}).get("passed")
+    status = {True: "Passed Benchmark", False: "Failed Benchmark", None: "Not tested by Benchmark"}
+    blocks = [
+        (
+            f"**{_short_name(row['name'])}**{team_label(row)} by {row['creator']}, "
+            f"{_credits(row['price'])}. {status[passed]}."
+        ),
+        f"The listing says: {listing_claim(row)}",
+    ]
+    if not answered:
+        blocks.extend([TESTING, PAYMENT])
+    return "\n\n".join(blocks)
+
+
+def _proof_offer(listings, picks):
+    if not any(c["passed"] is None for c in picks):
+        return None
+    benchmark = next((row for row in listings if mentions(row, BENCHMARK)), None)
+    if benchmark and any(c["name"] == benchmark["name"] for c in picks):
+        return None
+    price = f", {_credits(benchmark['price'])}" if benchmark else ""
+    return (
+        f"Want proof before you buy? Benchmark (from Scout's team{price}) "
+        f"tests any agent: {BENCHMARK}"
+    )
+
+
 def _reply(request, plan, listings, fetched, skipped, *, general=False):
     candidates = {c["name"]: c for c in plan["candidates"]}
     names = plan["shopping_list"] if request.project else list(candidates)[:1]
@@ -132,10 +173,6 @@ def _reply(request, plan, listings, fetched, skipped, *, general=False):
             if len(picks) == 1
             else f"I recommend these {len(picks)} listings"
         )
-        if not request.project and any(
-            c["price"] == picks[0]["price"] for c in plan["candidates"][1:]
-        ):
-            intro += " in a price tie"
         blocks.append(f"{intro}. {summary}")
     labels = {(row["name"], row["creator"]): team_label(row) for row in listings}
     for c in picks:
@@ -148,6 +185,8 @@ def _reply(request, plan, listings, fetched, skipped, *, general=False):
         if not fit.endswith((".", "!", "?", "…")):
             fit += "."
         blocks.append(f"- **{name}**{label} by {creator}, {_credits(c['price'])}. {badge}. {fit}")
+    if offer := _proof_offer(listings, picks):
+        blocks.append(offer)
     reasons = plan["reason"].splitlines()
     blocks.extend(reasons[1:])
     if not picks:
@@ -159,13 +198,28 @@ def _reply(request, plan, listings, fetched, skipped, *, general=False):
         blocks.insert(0, "General picks for hackathon teams.")
     if request.default_cap:
         blocks.insert(0, "Assuming the full 100 credits.")
-    testing = PRIVACY_TESTING if request.require_privacy else TESTING
+    if request.require_privacy and any(line.startswith("Left out for lack") for line in reasons):
+        blocks.append(PRIVACY_TESTING)
+    elif not request.answered:
+        blocks.append(TESTING)
+    if not request.answered:
+        blocks.append(PAYMENT)
     source = f"Based on {len(listings)} marketplace listings as of {fetched:%H:%M}."
-    return "\n\n".join([*blocks, testing, PAYMENT, source])
+    return "\n\n".join([*blocks, source])
+
+
+def _remember(sender, request):
+    global _previous
+    if sender is None:
+        _previous = request
+    else:
+        _sessions.pop(sender, None)
+        if len(_sessions) >= 512:
+            _sessions.pop(next(iter(_sessions)))
+        _sessions[sender] = (monotonic(), request)
 
 
 async def respond(text: str, session: tuple | None = None) -> str | None:
-    global _previous
     sender = session[0] if session else None
     try:
         if not isinstance(text, str):
@@ -187,6 +241,22 @@ async def respond(text: str, session: tuple | None = None) -> str | None:
                 break
             del _sessions[oldest]
         previous = _previous if sender is None else _sessions.get(sender, (0, None))[1]
+        answered = bool(previous and previous.answered)
+        name, rest = named_question(text)
+        missing = ""
+        catalog = None
+        if name:
+            catalog = await asyncio.to_thread(_load)
+            row = _lookup(name, catalog[0])
+            ordinary = is_need(name)
+            if row and (not ordinary or mentions(row, BENCHMARK)):
+                _remember(sender, replace(previous or Request("", None, False), answered=True))
+                return _details(row, answered)
+            if not ordinary:
+                missing = f"I can't find a listing called {name} on the marketplace.\n\n"
+                text = rest
+                if previous and previous.job:
+                    previous = None
         link = github.LINK.search(text)
         # A new repository starts a new project unless we just asked for a job.
         if link and previous and previous.job:
@@ -207,18 +277,15 @@ async def respond(text: str, session: tuple | None = None) -> str | None:
                 request = replace(request, project=True)
             if request.cap is None:
                 request = replace(request, cap=100, default_cap=True)
-        if sender is None:
-            _previous = request
-        else:
-            _sessions.pop(sender, None)
-            if len(_sessions) >= 512:
-                _sessions.pop(next(iter(_sessions)))
-            _sessions[sender] = (monotonic(), request)
-
+        request = replace(request, answered=answered)
+        pending = request
         general = not request.job
         if general:
-            if not previous or previous.job:
-                return "What are you building? A short description like “a narrated demo” works."
+            if missing or not previous or not previous.asked_for_job:
+                _remember(sender, replace(request, asked_for_job=True))
+                return missing + (
+                    "What are you building? A short description like “a narrated demo” works."
+                )
             # Keep the buyer's budget pending for their next concrete request.
             request = replace(
                 request,
@@ -228,7 +295,7 @@ async def respond(text: str, session: tuple | None = None) -> str | None:
                 default_cap=request.cap is None,
             )
 
-        listings, fetched, skipped = await asyncio.to_thread(_load)
+        listings, fetched, skipped = catalog or await asyncio.to_thread(_load)
         if general:
             available = [r for r in listings if not is_scout(r) and r["price"] <= request.cap]
             matches = general_matches(available) or local_matches(
@@ -245,7 +312,9 @@ async def respond(text: str, session: tuple | None = None) -> str | None:
             request.job, request.cap, request.require_privacy, matches, project=request.project
         )
         await asyncio.to_thread(_save_plan, plan, session)
-        return _reply(request, plan, listings, fetched, skipped, general=general)
+        answer = _reply(request, plan, listings, fetched, skipped, general=general)
+        _remember(sender, replace(pending, answered=True))
+        return missing + answer
     except Exception:
         logging.getLogger(__name__).exception("Scout request failed")
         return None if sender == BENCHMARK else APOLOGY

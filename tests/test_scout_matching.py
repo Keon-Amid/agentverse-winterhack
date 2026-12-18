@@ -133,12 +133,9 @@ def test_fake_model_picks_are_used(monkeypatch):
     )
     answer = chat.handle(DEMO)
     chosen = picks()
-    assert [pick["name"] for pick in chosen] == [
-        shown(60)[i]["name"] for i in (voice, script, tester)
-    ]
+    assert [pick["name"] for pick in chosen] == [shown(60)[i]["name"] for i in (voice, script)]
     assert "Reads the demo aloud as an MP3" in answer
-    # A strength 1 pick is labelled, not dropped.
-    assert chosen[2]["fit"].startswith("Partial fit: ")
+    assert "Checks agent replies" not in answer and "Partial fit" not in answer
     check_rules(chosen, 60)
     instructions, data, _ = ask.await_args.args
     assert instructions == match._PROJECT
@@ -260,7 +257,19 @@ def test_benchmarking_when_model_times_out(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "message", ["what should I buy?", "help me pick", "recommend something", "I have 40 credits"]
+    "message",
+    [
+        "what should I buy?",
+        "help me pick",
+        "recommend something",
+        "I have 40 credits",
+        (
+            "I have a project coming up and some money set aside for it. "
+            "Can you recommend some marketplace agents for me?"
+        ),
+        "I've got credits to spend, what's good?",
+        "recommend some agents for my hackathon project",
+    ],
 )
 def test_vague_once(message):
     question = chat.handle(message)
@@ -275,3 +284,44 @@ def test_vague_once(message):
 def test_specific_need_does_not_prompt(message):
     assert "What are you building" not in chat.handle(message)
     assert plan()["cap"] == 100
+
+
+@pytest.mark.parametrize("use_model", [False, True])
+def test_no_general_padding_for_agent_testing(monkeypatch, use_model):
+    if use_model:
+        model(
+            monkeypatch,
+            return_value={
+                "matches": (
+                    f"testing|{index('Benchmark:', 10)}|3|Tests your agent\n"
+                    f"general hackathon help|{index('SUBLET MCP', 10)}|1|General help"
+                )
+            },
+        )
+    answer = chat.handle("I want to test my agent before I list it, 10 credits")
+    assert len(picks()) == 1 and picks()[0]["name"].startswith("Benchmark:")
+    assert "general hackathon" not in answer.lower()
+    assert "Want proof" not in answer
+
+
+@pytest.mark.parametrize("use_model", [False, True])
+def test_making_a_trading_bot(monkeypatch, use_model):
+    if use_model:
+        ask = model(
+            monkeypatch,
+            return_value={"matches": f"risk|{index('CrashTest', 100)}|3|Sizes the trade"},
+        )
+    answer = chat.handle("We're making a trading bot that explains its trades in plain English")
+    assert "Assuming the full 100 credits" in answer
+    assert len(plan()["shopping_list"]) == 3
+    check_rules(picks(), 100)
+    names = plan()["shopping_list"]
+    assert any(name.startswith("Hunch Paper") for name in names)
+    if use_model:
+        assert ask.await_args.args[0] == match._PROJECT
+        # CrashTest and SpreadHawk share a creator. AlphaScout supplies signals.
+        assert any(name.startswith("CrashTest") for name in names)
+        assert any(name.startswith("AlphaScout") for name in names)
+    else:
+        assert any(name.startswith("SpreadHawk") for name in names)
+        assert any(name.startswith("RiskGuard") for name in names)

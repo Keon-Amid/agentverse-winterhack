@@ -190,3 +190,153 @@ def test_failed_matches_never_appear_in_reply(monkeypatch):
     assert "Voice Studio" not in answer and "- **Reader** by River" in answer
     assert answer.count("failed Benchmark") == 1
     assert plan()["refs"] == ["bad.json"] and len(plan()["candidates"]) == 1
+
+
+def test_footer_per_sender_and_expiry(monkeypatch):
+    monkeypatch.setattr(chat, "_sessions", {})
+    now = 1
+    monkeypatch.setattr(chat, "monotonic", lambda: now)
+
+    def send(text, sender="buyer", transport="first"):
+        return asyncio.run(chat.respond(text, (sender, transport)))
+
+    question = send("What should I buy?")
+    assert "What are you building" in question
+    assert chat.TESTING not in question and chat.PAYMENT not in question
+    first = send("Voice", transport="second")
+    other = send("Voice", sender="other")
+    follow = send("My app needs captions", transport="third")
+    assert chat.TESTING not in follow and chat.PAYMENT not in follow
+    now += chat.MEMORY_TTL
+    expired = send("Voice")
+    for answer in (first, other, expired):
+        assert answer.count(chat.TESTING) == answer.count(chat.PAYMENT) == 1
+
+
+@pytest.mark.parametrize("use_model", [False, True])
+def test_distinct_deliverables(monkeypatch, use_model):
+    rows = [
+        listing("Pitch Voice: read your script", "Ann", 4, "Narrates your demo video"),
+        listing("Santa Voice", "Bob", 3, "Voiceover for video clips"),
+        listing("Subtitles", "Cal", 5, "Timed captions"),
+        listing("Film", "Dan", 6, "Creates video clips"),
+    ]
+    monkeypatch.setattr(chat, "_load", lambda: (rows, datetime.now(), False))
+    if use_model:
+        monkeypatch.setenv("ASI_ONE_API_KEY", "offline")
+        ask = AsyncMock(
+            return_value={
+                "matches": (
+                    "narration|0|3|Narrates your demo\n"
+                    "video production|1|3|Speaks your script\n"
+                    "subtitles|2|3|Timed captions"
+                )
+            }
+        )
+        monkeypatch.setattr(match, "ask_asi_one", ask)
+    chat.handle("repo to demo video with voiceover and captions")
+    names = set(plan()["shopping_list"])
+    assert len(names) == 3 and {"Film", "Subtitles"} <= names
+    assert len(names & {rows[0]["name"], rows[1]["name"]}) == 1
+    if use_model:
+        ask.assert_awaited_once()
+
+
+@pytest.mark.parametrize("use_model", [False, True])
+def test_near_miss_only_for_otherwise_eligible_listings(monkeypatch, use_model):
+    rows = [
+        listing("Travel", "A", 2, "Plans trips"),
+        listing("Studio", "B", 25, "Records narration"),
+        dict(listing("Failed", "C", 11, "Records narration"), report_data={"passed": False}),
+        listing("Reader", "D", 15, "Records narration"),
+    ]
+    monkeypatch.setattr(chat, "_load", lambda: (rows, datetime.now(), False))
+    if use_model:
+        monkeypatch.setenv("ASI_ONE_API_KEY", "offline")
+        monkeypatch.setattr(match, "ask_asi_one", AsyncMock(return_value={"matches": ""}))
+    answer = chat.handle("Voice for 10 credits")
+    assert "no purchase" in answer and plan()["candidates"] == []
+    assert "Closest: Reader by D at 15 credits, 5 over your budget." in answer
+    assert "Closest:" not in chat.handle("Private narration for 10 credits")
+    assert "Closest:" not in chat.handle("Welding for 10 credits")
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Would you recommend LedgerWisp?",
+        "Is LedgerWisp any good?",
+        "What about LedgerWisp?",
+        "Should I buy “LedgerWisp”?",
+    ],
+)
+def test_unknown_listing(question):
+    reply = chat.handle(question)
+    assert reply.startswith("I can't find a listing called LedgerWisp on the marketplace.")
+    assert reply.count("?") == 1 and "What are you building" in reply
+    assert "Want proof" not in reply and chat.TESTING not in reply and chat.PAYMENT not in reply
+    assert not chat.PLAN.exists()
+    assert "**Subtitles**" in chat.handle("Captions")
+
+
+def test_missing_listing_with_job():
+    reply = chat.handle('Should I buy "ledgerwisp" for captions with 12 credits?')
+    assert "I can't find a listing called ledgerwisp on the marketplace." in reply
+    assert "**Subtitles**" in reply and plan()["cap"] == 12
+    assert "ledgerwisp" not in plan()["job"]
+
+
+@pytest.mark.parametrize(
+    "passed,status",
+    [
+        (True, "Passed Benchmark"),
+        (False, "Failed Benchmark"),
+        (None, "Not tested by Benchmark"),
+    ],
+)
+def test_listing_details(monkeypatch, passed, status):
+    row = dict(ROWS[0], name="Voice Studio: Hear it", report_data={"passed": passed})
+    monkeypatch.setattr(chat, "_load", lambda: ([row, ROWS[1]], datetime.now(), False))
+    reply = chat.handle("Would you recommend Voice Studio?")
+    assert "**Voice Studio** by Maya, 50 credits" in reply
+    assert status in reply and "Records narration" in reply and "Reader" not in reply
+    assert chat.TESTING in reply and chat.PAYMENT in reply
+    assert chat.TESTING not in chat.handle("Is 'voice studio' any good?")
+
+
+def test_ordinary_followups_are_not_names():
+    for question in ("What about captions?", "What about Captions?", 'What about "captions"?'):
+        reply = chat.handle(question)
+        assert "can't find" not in reply and "**Subtitles**" in reply
+    assert "**Subtitles**" in chat.handle("What about 10?")
+    assert plan()["cap"] == 10
+
+
+def test_proof_offer_each_time_and_only_for_untested_picks(monkeypatch):
+    benchmark = dict(listing("Benchmark: Tests", "Team", 7, "Tests agents"), agent=match.BENCHMARK)
+    rows = [*ROWS, benchmark]
+    monkeypatch.setattr(chat, "_load", lambda: (rows, datetime.now(), False))
+    line = f"Want proof before you buy? Benchmark (from Scout's team, 7 credits) tests any agent: {match.BENCHMARK}"
+    assert "Want proof" not in chat.handle("What should I buy?")
+    for question in ("Voice for 30 credits", "What about 25?"):
+        reply = chat.handle(question)
+        assert reply.count(line) == 1 and reply.index(line) > reply.index("**Reader**")
+        assert plan()["selected"] == "Reader"
+    assert "Want proof" not in chat.handle("What about 1?")
+    rows[1] = dict(ROWS[1], report_data={"passed": True})
+    assert "Want proof" not in chat.handle("Voice for 30 credits")
+    mixed = chat.handle(PROJECT)
+    assert mixed.count(line) == 1 and mixed.index(line) > mixed.rindex("- **")
+
+
+def test_lookup_does_not_count_as_vague_request():
+    assert "Records narration" in chat.handle("Is Reader any good?")
+    assert "What are you building" in chat.handle("What should I buy?")
+
+
+def test_benchmark_in_mixed_basket_suppresses_offer(monkeypatch):
+    benchmark = dict(listing("Benchmark: Tests", "Team", 5, "Tests agents"), agent=match.BENCHMARK)
+    monkeypatch.setattr(chat, "_load", lambda: ([*ROWS, benchmark], datetime.now(), False))
+    answer = chat.handle("My project needs testing and captions")
+    assert set(plan()["shopping_list"]) == {"Subtitles", benchmark["name"]}
+    assert "Want proof" not in answer

@@ -116,7 +116,8 @@ def test_chat():
     assert plan["selected"] == "Clear Copy"
     follow = chat.handle(FOLLOW_UP)
     assert follow.startswith("I recommend no purchase")
-    assert "over budget" in follow
+    assert "Closest: Clear Copy by Sam at 12 credits, 2 over your budget." in follow
+    assert chat.PRIVACY_TESTING in follow and chat.PAYMENT not in follow
     second = json.loads(path.read_text())
     assert second["selected"] is None
     assert second["job"] == plan["job"]
@@ -458,7 +459,8 @@ def test_tie_and_benchmark_wording():
     rows = [listing("Clear Copy", 12), listing("Other", 12)]
     chat.LISTINGS.write_text(json.dumps({"listings": rows}))
     answer = chat.handle("Summarize for 50 credits").lower()
-    assert "tie" in answer and "cheapest" not in answer
+    assert answer.startswith("i recommend this listing.")
+    assert "tie" not in answer and "cheapest" not in answer
     assert "passed benchmark" in answer
     assert "passed benchmark" not in chat.handle("Translate for 20 credits").lower()
 

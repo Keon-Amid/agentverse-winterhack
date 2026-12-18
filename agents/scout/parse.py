@@ -9,6 +9,8 @@ class Request:
     require_privacy: bool
     project: bool = False
     default_cap: bool = False
+    answered: bool = False
+    asked_for_job: bool = False
 
 
 _SMALL = [
@@ -92,11 +94,14 @@ _PRIVACY = re.compile(
 )
 _FILLER = re.compile(
     r"\b(?:what if|how about|what about|what['’]s|what is|anything|cheapest|option|"
-    r"i['’]m|we['’]re|i|we|my|our|the|a|an|now|only|have|has|is|can|need|want|agent|agents|something|"
+    r"i['’]m|we['’]re|i['’]ve|we['’]ve|i|we|my|our|the|a|an|now|only|have|has|is|can|need|want|agent|agents|something|"
     r"spend|afford|instead|please|just|make|it|to|with|for|budget|cap|change|lower|raise|try|said|less|"
     r"help|me|pick|picks|choose|recommend|recommendation|recommendations|suggest|suggestions|"
     r"what|should|would|could|you|buy|buying|get|good|best|useful|any|some|options|listing|"
     r"listings|marketplace|project|team|scout|not sure|don['’]t know|else|whatever|surprise me|"
+    r"coming up|upcoming|set aside|saved up|money|credits?|funds?|cash|hackathon|"
+    r"got|and|on|in|available|left|extra|worth|spending|looking|working on|"
+    r"building|making|planning|new|next|soon|which|there|are|out there|around|right now|"
     r"no idea|decide|hi|hey|hello|anyone|one|do|think|cool|great|yet|really|"
     r"show me|which one should i hire|who should i hire)\b|[^\w]+",
     re.IGNORECASE,
@@ -118,7 +123,7 @@ _SHOP = re.compile(
     re.IGNORECASE,
 )
 _PROJECT = re.compile(
-    r"\b(?:project|building|built|developing|app|platform|tool|product|prototype|"
+    r"\b(?:project|building|making|built|developing|app|platform|tool|product|prototype|"
     r"we (?:make|help|turn)|my (?:bot|agent)|our (?:bot|agent))\b",
     re.IGNORECASE,
 )
@@ -165,3 +170,23 @@ def parse_request(text: str, previous: Request | None = None, *, repo=False) -> 
         bool(_PRIVACY.search(_NEGATED.sub("", text.replace("’", "'")))),
         project,
     )
+
+
+_NAMED = re.compile(
+    r"^(?i:(?:(?:would|can|do) you recommend|should i buy|what about|is))\s+"
+    r"(?:[\"“'‘](?P<quoted>[^\"”'’\n]{1,120})[\"”'’]|"
+    r"(?P<title>[A-Z][\w-]*(?: +[A-Z][\w-]*){0,6}))"
+    r"(?i:(?: +any good)?)(?=$|[\s,.?!])"
+)
+
+
+def named_question(text: str) -> tuple[str | None, str]:
+    """Separate a listing inquiry from any job or budget that follows it."""
+    match = _NAMED.match(text.strip())
+    if not match:
+        return None, text
+    name = match["quoted"] or match["title"]
+    if not _FILLER.sub("", name) or name.lower() in _WORDS:
+        return None, text
+    rest = text.strip()[match.end():].strip(" ,.!?")
+    return name, rest

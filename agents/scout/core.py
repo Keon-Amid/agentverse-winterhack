@@ -1,6 +1,6 @@
 """Deterministic scout.plan@4 selection and explanations."""
 
-from itertools import product
+from itertools import combinations
 
 from .market import valid_price
 from .match import is_scout, local_matches, team_label
@@ -26,22 +26,17 @@ def _order(row):
 
 def _basket(ranked, cap):
     """Maximize distinct needs covered, then prefer the highest ranked matches."""
-    groups = {}
-    for i, row in enumerate(ranked):
-        groups.setdefault(row["need"], [None]).append(i)
-    best = ()
-    for choice in product(*groups.values()):
-        indices = tuple(sorted(i for i in choice if i is not None))
-        if len(indices) < len(best) or (len(indices) == len(best) and indices >= best):
-            continue
-        rows = [ranked[i] for i in indices]
-        if (
-            len({r["creator"].casefold() for r in rows}) == len(rows)
-            and len({r["name"] for r in rows}) == len(rows)
-            and sum(r["price"] for r in rows) <= cap
-        ):
-            best = indices
-    return [ranked[i] for i in best]
+    limit = min(3, len({r["need"] for r in ranked}), len({r["creator"].casefold() for r in ranked}))
+    for size in range(limit, 0, -1):
+        for rows in combinations(ranked, size):
+            if (
+                len({r["need"] for r in rows}) == size
+                and len({r["creator"].casefold() for r in rows}) == size
+                and len({r["name"] for r in rows}) == size
+                and sum(r["price"] for r in rows) <= cap
+            ):
+                return rows
+    return []
 
 
 def build_plan(job: str, cap: int, require_privacy: bool, entries: list, *, project=False) -> dict:
@@ -58,7 +53,8 @@ def build_plan(job: str, cap: int, require_privacy: bool, entries: list, *, proj
             project,
         )
     ranked, refs = [], []
-    failed = expensive = False
+    failed = False
+    closest = None
     unchecked = {}
     for entry in entries:
         report = entry.get("report_data") or {}
@@ -74,8 +70,9 @@ def build_plan(job: str, cap: int, require_privacy: bool, entries: list, *, proj
             ranked.append(row)
         elif row["passed"] is False:
             failed = True
-        elif row["price"] > cap:
-            expensive = True
+        elif qualifies(row, row["price"], require_privacy):
+            if closest is None or row["price"] < closest["price"]:
+                closest = row
         else:
             unchecked[row["name"] + team_label(row)] = None
     ranked.sort(key=_order)
@@ -101,8 +98,13 @@ def build_plan(job: str, cap: int, require_privacy: bool, entries: list, *, proj
         reasons.append("Some matches were left out because they failed Benchmark testing.")
     if unchecked:
         reasons.append("Left out for lack of a passed privacy check: " + ", ".join(unchecked) + ".")
-    if expensive and not selected:
-        reasons.append("Other matches were over budget.")
+    if closest and not selected:
+        price = closest["price"]
+        unit = "credit" if price == 1 else "credits"
+        reasons.append(
+            f"Closest: {closest['name']}{team_label(closest)} by {closest['creator']} "
+            f"at {price} {unit}, {price - cap} over your budget."
+        )
     return {
         "job": job,
         "cap": cap,

@@ -66,6 +66,7 @@ def test_markdown_and_time(separator):
     assert blocks[1] == "- **Studio** by River, 15 credits. Not tested. Records narration."
     local = datetime.fromisoformat(STAMP).astimezone()
     assert blocks[2:] == [
+        f"Want proof before you buy? Benchmark (from Scout's team) tests any agent: {chat.BENCHMARK}",
         chat.TESTING,
         chat.PAYMENT,
         f"Based on 2 marketplace listings as of {local:%H:%M}.",
