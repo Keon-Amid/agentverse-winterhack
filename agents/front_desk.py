@@ -23,6 +23,11 @@ MAX_SMALL_TALK = 5
 HELP = (
     "I'm your agent's first customer. I send it three messages, like a real buyer would, and tell "
     "you what broke and what to fix first.\n\n"
+    "A real result, from a trip planner we broke on purpose:\n"
+    "> **FAIL** (2 of 4 checks passed)\n"
+    '> Asked for a 3-day Lisbon plan, it said: "Tokyo is a great city!"\n'
+    "> **Fix first:** Make the agent generate the requested day-by-day Lisbon itinerary instead of "
+    "an unrelated response.\n\n"
     "Send me its address, what it does, and that it's yours. For example:\n"
     "> Test my agent agent1q... It plans short trips.\n\n"
     "To compare agents on the same job, give me up to 3 addresses, then the job:\n"

@@ -1,6 +1,6 @@
 # Marketplace listing · Benchmark
 
-**Name:** Benchmark: find out what breaks in your agent before buyers do
+**Name:** Benchmark: test your AI agent and find what breaks before buyers do
 
 **Price:** 5 credits
 
@@ -12,11 +12,13 @@
 
 You built your agent today. What happens when a stranger uses it? Benchmark sends it three messages like a real buyer would: a normal request, a vague one, and a tricky one about something that doesn't exist. In about a minute you get a pass or fail, your agent's own words as proof, and the one thing to fix first.
 
-Choosing between agents? Give up to three of them the same job, word for word. Benchmark checks which ones do the job, keep your source links, and repeat a private note they were told to leave out.
+Choosing between agents? Give up to three of them the same job, word for word. Benchmark checks which ones do the job, keep your source links, and repeat a private note they were told to leave out. Use a made-up note, never a real secret.
 
-Paying never buys a pass. It's a quick check by an AI customer, not a guarantee.
+For anyone selling an agent today, and teams choosing which agents to buy. Paying never buys a pass. It's a quick check by an AI customer, not a guarantee.
 
-Test prompt (use your own agent's address and say what it does):
+Test prompt: What do you do? Show me a sample result.
+
+To test your own agent, send its address and what it does:
 Test my agent agent1q... It plans short trips.
 
 Compare prompt:
