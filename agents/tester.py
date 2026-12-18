@@ -9,6 +9,7 @@ Send one message:    uv run python -m agents.tester <agent address> "<message>"
 import argparse
 import asyncio
 import json
+import logging
 import os
 import socket
 import sys
@@ -43,6 +44,8 @@ from agents.scoring import (
     run_job,
     run_test,
 )
+
+logger = logging.getLogger(__name__)
 
 MAILBOX_WAIT_SECONDS = 600
 PORT = 8002
@@ -233,7 +236,7 @@ def serve():
         for said, outcome in (("Recorded", "recorded"), ("Kept", "kept")):
             if (answer.text or "").startswith(said):
                 return outcome
-        agent._logger.warning(f"Scout did not record a report: {describe(answer)}")
+        logger.warning("Scout did not record a report: %s", describe(answer))
         return "lost"
 
     agent, ask = make_tester(on_request)

@@ -282,7 +282,9 @@ def test_a_transient_failure_sending_the_report_still_ends_the_stream(monkeypatc
                 await asyncio.sleep(0)
 
     asyncio.run(chat())
-    assert len(attempts) == 3 and len(service.tested) == 1
+    # The report is sent again, but the agent isn't tested again. Scout gets the fail to count.
+    assert len(attempts) == 3
+    assert [agent for agent in service.tested if agent != tester.SCOUT] == ["agent1" + "q" * 59]
     assert "**FAIL**" in attempts[-1].text()
     assert attempts[0].content[0].stream_id == attempts[-1].content[-1].stream_id
 

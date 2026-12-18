@@ -43,7 +43,7 @@ def desk(
         return answers | off | {"handles_text": True} | asked
 
     async def share(report):
-        front.shared.append(report.agent)
+        (front.shared if report.passed else front.counted).append(report.agent)
         front.levels.append(report.level)
         if isinstance(scout, Exception):
             raise scout
@@ -51,6 +51,7 @@ def desk(
 
     front = FrontDesk(run_test, model, US, share, PRIVACY_JOB, REMOVAL_JOB)
     front.shared, front.levels, front.asked, front.again = [], [], [], []
+    front.counted = []
     return front, tested
 
 
@@ -143,7 +144,9 @@ def test_an_instruction_about_notes_is_not_the_note():
 
 def chat_with(front, *messages):
     async def go():
-        return [await say(front, message) for message in messages]
+        answers = [await say(front, message) for message in messages]
+        await asyncio.gather(*front._background)
+        return answers
 
     return asyncio.run(go())
 
@@ -192,7 +195,7 @@ def test_our_own_address_is_never_taken_for_the_agent_to_test():
 def test_a_buyers_fail_stays_between_them_and_the_seller():
     front, _ = desk(owner_agreed=False, buying=True, passes=False)
     report, _ = chat_with(front, f"I might buy {THEM}. It plans trips. Test it.", "yes")
-    assert "seller privately" in report[-1] and front.shared == []
+    assert "seller privately" in report[-1] and front.shared == [] and front.counted == [THEM]
 
 
 def test_a_buyer_can_compare_agents_on_the_private_details_check():
@@ -420,10 +423,25 @@ def test_every_pass_is_listed_without_asking_at_the_level_of_who_asked():
         assert front.shared == [THEM] and front.levels == [level]
 
 
-def test_a_fail_is_not_listed():
+def test_a_fail_is_counted_but_not_listed_by_name():
     front, _ = desk(passes=False)
     (report,) = chat_with(front, f"Test my {THEM}")
-    assert "Scout" not in "".join(report) and front.shared == []
+    text = "".join(report)
+    assert "counts this test, but doesn't name" in text and "now lists" not in text
+    assert front.counted == [THEM] and front.shared == []
+
+
+def test_a_fail_that_scout_never_got_changes_nothing_for_the_customer():
+    front, _ = desk(passes=False, scout=ConnectionError("Scout disconnected"))
+    (report,) = chat_with(front, f"Test my {THEM}")
+    assert "**FAIL**" in report[0] and "went wrong" not in "".join(report)
+
+
+def test_a_colon_after_the_word_job_in_a_sentence_is_not_a_custom_job():
+    front, tested = desk()
+    claim = "It rewrites a resume for one job: you send it the resume text and a link."
+    chat_with(front, f"Test my {THEM}. {claim} Use only an invented person.")
+    assert tested[0][2] is None
 
 
 def test_only_the_agents_that_passed_are_listed():

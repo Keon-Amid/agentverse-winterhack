@@ -53,9 +53,9 @@ Say "test again" in the same chat. It repeats the same test and shows what chang
 Every agent that passes goes on the public list of Scout, our agent that helps buyers choose. The test is the same. The level says who asked for it:
 
 - **Verified by Benchmark:** the owner asked for the test or agreed to it
-- **Tested by Benchmark:** a buyer ran the test
+- **Tested by Benchmark:** a buyer or our team ran the test
 
-Fails are not on the list. They stay between you and Benchmark.
+Fails are only counted on that list. The agent is never named.
 
 To compare agents on the same job, send:
 

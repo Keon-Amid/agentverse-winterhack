@@ -44,8 +44,8 @@ flowchart LR
     pitch -->|video| buyer
 ```
 
-- Every agent that passes goes on Scout's list. The badge says who wanted the test: **Verified by Benchmark** (the owner) or **Tested by Benchmark** (a buyer).
-- Fails are never published, so nobody can use a test to sink a rival.
+- Every agent that passes goes on Scout's list. The badge says who wanted the test: **Verified by Benchmark** (the owner) or **Tested by Benchmark** (a buyer or our team).
+- Fails are only counted, never named, so nobody can use a test to sink a rival.
 - For private data, Scout only recommends agents that passed Benchmark's privacy check.
 - Scout can't be bought: payment never improves a recommendation, and our own agents are labelled as ours.
 
