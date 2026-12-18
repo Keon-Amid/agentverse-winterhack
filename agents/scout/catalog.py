@@ -49,7 +49,9 @@ def _evidence(path: Path, agent: str, *, probe=False) -> dict:
     return data
 
 
-def load_catalog(path: str | Path = CATALOG) -> tuple[list[dict], list[str]]:
+def load_catalog(
+    path: str | Path = CATALOG, *, rejected: set[str] | None = None
+) -> tuple[list[dict], list[str]]:
     """Keep independent probe evidence even when a Benchmark report is missing."""
     path = Path(path)
     rows = _read(path)
@@ -59,27 +61,35 @@ def load_catalog(path: str | Path = CATALOG) -> tuple[list[dict], list[str]]:
     seen = set()
     for i, row in enumerate(rows):
         where = f"{path} entry {i}"
-        _validate(row, where, name=str, agent=str, price=int, creator=str, claim=str, report=str)
-        if row["price"] < 0:
-            raise ValueError(f"{where}: price cannot be negative")
-        agent = row["agent"]
-        if agent in seen:
-            raise ValueError(f"{where}: duplicate agent")
-        seen.add(agent)
-        report_path = path.parent / row["report"]
         try:
-            row["report_data"] = _evidence(report_path, agent)
-        except FileNotFoundError:
-            notices.append(f"{row['name']} has no report available.")
-            row["report_data"] = row["report"] = None
-        else:
-            row["report"] = os.path.relpath(report_path)
-        row["probe_data"] = None
-        if "probe" in row:
-            _validate(row, where, probe=str)
+            _validate(
+                row, where, name=str, agent=str, price=int, creator=str, claim=str, report=str
+            )
+            if row["price"] < 0:
+                raise ValueError(f"{where}: price cannot be negative")
+            agent = row["agent"]
+            if agent in seen:
+                raise ValueError(f"{where}: duplicate agent")
+            report_path = path.parent / row["report"]
             try:
-                row["probe_data"] = _evidence(path.parent / row["probe"], agent, probe=True)
+                row["report_data"] = _evidence(report_path, agent)
             except FileNotFoundError:
-                notices.append(f"{row['name']} has no probe file available.")
+                notices.append(f"{row['name']} has no report available.")
+                row["report_data"] = row["report"] = None
+            else:
+                row["report"] = os.path.relpath(report_path)
+            row["probe_data"] = None
+            if "probe" in row:
+                _validate(row, where, probe=str)
+                try:
+                    row["probe_data"] = _evidence(path.parent / row["probe"], agent, probe=True)
+                except FileNotFoundError:
+                    notices.append(f"{row['name']} has no probe file available.")
+        except (OSError, ValueError, TypeError, RecursionError) as error:
+            if rejected is not None and isinstance(row, dict) and isinstance(row.get("agent"), str):
+                rejected.add(row["agent"])
+            notices.append(f"Skipped {where}: {error}")
+            continue
+        seen.add(agent)
         entries.append(row)
     return entries, notices

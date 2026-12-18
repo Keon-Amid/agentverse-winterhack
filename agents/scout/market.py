@@ -17,14 +17,30 @@ RUNTIME = Path("out/scout/listings.json")
 ADDRESS = re.compile(r"\bagent1[a-z0-9]{59}\b")
 
 
+def valid_price(price):
+    return type(price) is int and price >= 0
+
+
+def _valid_listing(row, *, public=False):
+    if not isinstance(row, dict) or not valid_price(row.get("price")):
+        return False
+    fields = ("creator_label", "type") if public else ("creator",)
+    if not all(
+        isinstance(row.get(key), str) and row[key].strip()
+        for key in ("name", "description", *fields)
+    ):
+        return False
+    return public or (
+        "agent" in row
+        and (row["agent"] is None or isinstance(row["agent"], str) and row["agent"].strip())
+    )
+
+
 def parse_listings(data: dict) -> list[dict]:
     listings = []
     for row in data["listings"]:
-        if type(row["price"]) is not int or row["price"] < 0:
-            raise ValueError("Invalid marketplace price")
-        for key in ("name", "creator_label", "type", "description"):
-            if not isinstance(row[key], str) or not row[key].strip():
-                raise ValueError(f"Invalid marketplace {key}")
+        if not _valid_listing(row, public=True):
+            continue
         address = ADDRESS.search(row["description"])
         listings.append(
             {
@@ -54,12 +70,12 @@ def save_json(path: Path, data: dict) -> None:
 def load_snapshot(committed: Path) -> dict:
     def read(path):
         data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data["listings"], list) or any(
-            not isinstance(row, dict)
-            or not {"agent", "name", "price", "creator", "description"} <= row.keys()
-            for row in data["listings"]
-        ):
-            raise ValueError("Invalid marketplace snapshot")
+        rows = data["listings"]
+        if not isinstance(rows, list):
+            raise TypeError("Invalid marketplace snapshot")
+        data["listings"] = [row for row in rows if _valid_listing(row)]
+        if len(data["listings"]) != len(rows):
+            data["skipped"] = True
         if "fetched_at" not in data:
             data["fetched_at"] = datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat()
         return data, datetime.fromisoformat(data["fetched_at"]).astimezone()
@@ -96,8 +112,12 @@ def fetch() -> dict:
 
 
 def fetch_snapshot(fetcher) -> dict:
-    listings = parse_listings(fetcher())
-    return {"fetched_at": datetime.now(UTC).isoformat(), "source": SOURCE, "listings": listings}
+    data = fetcher()
+    listings = parse_listings(data)
+    snapshot = {"fetched_at": datetime.now(UTC).isoformat(), "source": SOURCE, "listings": listings}
+    if len(listings) != len(data["listings"]):
+        snapshot["skipped"] = True
+    return snapshot
 
 
 def refresh() -> int:

@@ -39,7 +39,8 @@ def report_path(report: dict) -> Path:
     return REPORTS / f"{report['agent']}.json"
 
 
-def load_reports() -> dict[str, dict]:
+def load_reports() -> tuple[dict[str, dict], set[str]]:
+    skipped = set()
     reports = {}
     for path in REPORTS.glob("*.json"):
         try:
@@ -47,12 +48,13 @@ def load_reports() -> dict[str, dict]:
             if report_path(data) != path:
                 raise ValueError("Wrong report filename")
             reports[data["agent"]] = data
-        except (OSError, ValueError, TypeError) as error:
+        except (OSError, ValueError, TypeError, RecursionError) as error:
+            skipped.add(path.stem)
             logging.getLogger(__name__).warning("Ignoring invalid report %s: %s", path, error)
-    return reports
+    return reports, skipped
 
 
-def join(listings, entries, reports):
+def join(listings, entries, reports, rejected=()):
     by_address = {e["agent"]: e for e in entries}
     by_name = {e["name"].casefold(): e for e in entries}
     for address, report in reports.items():
@@ -78,5 +80,8 @@ def join(listings, entries, reports):
         if entry:
             for key in ("report", "report_data", "probe_data"):
                 row[key] = entry[key]
+        elif row["agent"] in rejected:
+            # Never reintroduce a rejected agent as an untested listing.
+            continue
         rows.append(row)
     return rows

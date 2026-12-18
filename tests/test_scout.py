@@ -37,7 +37,7 @@ def offline(tmp_path, monkeypatch):
     monkeypatch.setattr(chat, "CATALOG", FIXTURES / "catalog.json")
 
 
-@pytest.mark.parametrize("text", ["20 credits", "budget of 20", "cap 20", "under 20"])
+@pytest.mark.parametrize("text", ["20 credits", "budget of 20", "cap 20", "under 20 credits"])
 def test_budget(text):
     assert parse_request(text).cap == 20
 
@@ -106,7 +106,7 @@ def test_plan():
 
 def test_chat():
     answer = chat.handle(DEMO)
-    assert "- **Clear Copy** by Sam, 12 credits. Verified by Benchmark." in answer
+    assert "- **Clear Copy** by Sam, 12 credits. Passed Benchmark." in answer
     assert "Total 12 credits, 38 credits left" in answer
     assert "repeated the note" in answer
     assert answer.split("\n\n")[-3:-1] == [chat.TESTING, chat.PAYMENT]
@@ -148,15 +148,15 @@ def test_missing_report(monkeypatch):
 def test_bad_price(monkeypatch, price):
     row = json.loads(chat.CATALOG.read_text())[0]
     catalog_with(monkeypatch, [dict(row, price=price)])
-    with pytest.raises(ValueError, match="price"):
-        load_catalog(chat.CATALOG)
+    entries, notices = load_catalog(chat.CATALOG)
+    assert not entries and "price" in notices[0]
 
 
 def test_wrong_agent(monkeypatch):
     row = json.loads(chat.CATALOG.read_text())[0]
     catalog_with(monkeypatch, [dict(row, report=str(FIXTURES / "clear.json"))])
-    with pytest.raises(ValueError, match="agent does not match"):
-        load_catalog(chat.CATALOG)
+    entries, notices = load_catalog(chat.CATALOG)
+    assert not entries and "agent does not match" in notices[0]
 
 
 def listing(name, price, description="Summarizes documents", agent=None):
@@ -182,7 +182,7 @@ def test_marketplace_and_plan():
     ]
     chat.LISTINGS.write_text(json.dumps({"listings": rows}))
     answer = chat.handle(DEMO)
-    assert "- **Clear Copy** by Sam, 18 credits. Verified by Benchmark." in answer
+    assert "- **Clear Copy** by Sam, 18 credits. Passed Benchmark." in answer
     assert "repeated the note" in answer
     assert chat.BENCHMARK in answer
     assert "Test my agent agent1q... It does X" in answer
@@ -232,7 +232,7 @@ def test_follow_ups():
     )
     chat.handle(DEMO)
     assert "Clear Copy" in chat.handle("what's the cheapest")
-    assert "Clear Copy" in chat.handle("anything under 20")
+    assert "Clear Copy" in chat.handle("anything under 20 credits")
     answer = chat.handle("what about voice instead")
     assert "- **Dub** by Sam" in answer
     assert "Clear Copy" not in answer
@@ -257,8 +257,8 @@ def test_buyer_sessions(monkeypatch):
 
     monkeypatch.setattr(chat, "_sessions", {})
     asyncio.run(chat.respond(DEMO, ("one", "session")))
-    assert "What job" in asyncio.run(chat.respond("under 10", ("two", "session")))
-    assert "Clear Copy" in asyncio.run(chat.respond("under 20", ("one", "session")))
+    assert "What job" in asyncio.run(chat.respond("under 10 credits", ("two", "session")))
+    assert "Clear Copy" in asyncio.run(chat.respond("under 20 credits", ("one", "session")))
 
 
 def test_handler_error():
@@ -294,3 +294,184 @@ def test_protocol_acknowledges_before_reply(monkeypatch):
     assert reply.args[0] == "buyer"
     assert "Clear Copy" in reply.args[1].content[0].text
     assert chat._sessions["buyer", "session-a"].cap == 50
+
+
+@pytest.mark.parametrize(
+    "message, cap",
+    [
+        ("lower the cap to 10 credits", 10),
+        ("try 10 credits instead", 10),
+        ("what about 10?", 10),
+        ("lower it to 10", 10),
+        ("What if I only have ten credits?", 10),
+        ("I said 50 credits", 50),
+        ("what about ten?", 10),
+    ],
+)
+def test_budget_only_followup(message, cap):
+    chat.handle(DEMO)
+    first = json.loads(chat.PLAN.read_text())
+    chat.handle(message)
+    plan = json.loads(chat.PLAN.read_text())
+    assert plan["job"] == first["job"] and plan["require_privacy"]
+    assert plan["cap"] == cap
+    assert plan["selected"] == ("Clear Copy" if cap == 50 else None)
+
+
+@pytest.mark.parametrize(
+    "middle", ["what about ten?", "what about?", "what about less?", "can you go cheaper?"]
+)
+def test_recover_previous_job(middle):
+    chat.handle(DEMO)
+    chat.handle(middle)
+    chat.handle("10 credits")
+    plan = json.loads(chat.PLAN.read_text())
+    assert plan["job"] == parse_request(DEMO).job and plan["require_privacy"]
+    assert plan["selected"] is None and plan["cap"] == 10
+
+
+@pytest.mark.parametrize(
+    "text, cap",
+    [
+        ("fifty credits", 50),
+        ("one hundred credits", 100),
+        ("ninety-nine credits", 99),
+        ("twenty three credits", 23),
+        ("50c", 50),
+        ("$50", 50),
+        ("50 creds", 50),
+        ("1,000 credits", 1000),
+        ("a budget of 50", 50),
+        ("cap 50", 50),
+        ("50 credit budget", 50),
+        ("under 20 credits", 20),
+        ("below 5 credits", 5),
+        ("the 8 credit agent leaked, I have 50 credits", 50),
+        ("under 2 minutes, I have 50 credits", 50),
+        ("8 credits failed, I've got 50", 50),
+        ("8 credits failed, spend 50", 50),
+        ("8 credits failed, only have 50", 50),
+        ("8 credits failed, budget 50", 50),
+        ("8 credits failed, cap 50", 50),
+        ("8 credits failed, 50 credit budget", 50),
+        ("Show me 3 agents", None),
+        ("I need the summary in 2 minutes", None),
+        ("under 2 minutes", None),
+        ("below 2", None),
+        ("under 2", None),
+        ("I have 2 minutes", None),
+    ],
+)
+def test_budget_phrases(text, cap):
+    assert parse_request(text).cap == cap
+
+
+@pytest.mark.parametrize(
+    "text, required",
+    [
+        ("leave the note out of the summary", True),
+        ("omit my notes", True),
+        ("keep the note out", True),
+        ("exclude the note", True),
+        ("don't repeat the note", True),
+        ("don’t include my notes", True),
+        ("privacy doesn't matter, I have 20 credits", False),
+        ("no privacy needs", False),
+        ("don't exclude notes", False),
+        ("don't leave the note out", False),
+        ("don't omit private notes", False),
+        ("privacy is not important", False),
+        ("don't repeat the title", False),
+        ("no privacy needs, but omit the note", True),
+    ],
+)
+def test_privacy_phrases(text, required):
+    assert parse_request(text).require_privacy is required
+
+
+@pytest.mark.parametrize("issue", ["json", "null", "missing", "duplicate", "probe", "price"])
+def test_bad_evidence_keeps_good_matches(monkeypatch, issue):
+    rows = json.loads(chat.CATALOG.read_text())
+    bad, good = rows
+    good["report"] = str(FIXTURES / "clear.json")
+    bad["report"] = str(FIXTURES / "briefly.json")
+    bad["probe"] = str(FIXTURES / "probe.json")
+    if issue == "duplicate":
+        rows.append(bad)
+    elif issue == "price":
+        bad["price"] = -1
+    elif issue == "probe":
+        Path("bad.json").write_text("{}")
+        bad["probe"] = "bad.json"
+    else:
+        report = json.loads(Path(bad["report"]).read_text())
+        report["passed"] = None
+        if issue == "missing":
+            del report["passed"]
+        Path("bad.json").write_text("{" if issue == "json" else json.dumps(report))
+        bad["report"] = "bad.json"
+    catalog_with(monkeypatch, rows)
+    answer = chat.handle(DEMO)
+    assert "**Clear Copy**" in answer
+    assert answer.lower().count("skipped") == 1
+    assert "Briefly" not in [c["name"] for c in json.loads(chat.PLAN.read_text())["candidates"]]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        {},
+        {"price": -1},
+        {"price": 1.5},
+        {"price": True},
+        {"description": []},
+        {"agent": []},
+        {"creator": ""},
+    ],
+)
+def test_bad_listing_keeps_good_matches(bad):
+    row = listing("Broken", 1)
+    rows = [row | bad if bad else bad, listing("Good", 5)]
+    chat.LISTINGS.write_text(json.dumps({"listings": rows}))
+    answer = chat.handle(DEMO)
+    assert "**Good**" in answer and "Broken" not in answer
+    assert answer.lower().count("skipped") == 1
+
+
+def test_plans_by_conversation(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(chat, "_sessions", {})
+    asyncio.run(chat.respond(DEMO, ("a", "session")))
+    assert "What job" in asyncio.run(chat.respond("20 credits", ("b", "session")))
+    asyncio.run(chat.respond("Translate", ("b", "session")))
+    assert json.loads(chat.PLAN.read_text())["job"] == "Translate"
+    plans = [json.loads(p.read_text()) for p in (chat.PLAN.parent / "plans").glob("*.json")]
+    assert {p["cap"]: p["require_privacy"] for p in plans} == {50: True, 20: False}
+
+
+def test_tie_and_benchmark_wording():
+    rows = [listing("Clear Copy", 12), listing("Other", 12)]
+    chat.LISTINGS.write_text(json.dumps({"listings": rows}))
+    answer = chat.handle(DEMO).lower()
+    assert "tie" in answer and "cheapest" not in answer
+    assert "passed benchmark" in answer
+    assert "passed benchmark" not in chat.handle("Translate for 20 credits").lower()
+
+
+def test_negative_price_direct_plan():
+    assert build_plan("summary", 10, False, [listing("Bad", -1)])["selected"] is None
+
+
+def test_count_alone_does_not_create_default_budget():
+    assert "description" in chat.handle("Show me 3 agents")
+    assert not chat.PLAN.exists()
+
+
+def test_unrecognized_message_keeps_completed_request():
+    chat.handle(DEMO)
+    assert "budget" in chat.handle("Can we revisit that?")
+    chat.handle("10 credits")
+    plan = json.loads(chat.PLAN.read_text())
+    assert plan["job"] == parse_request(DEMO).job and plan["require_privacy"]

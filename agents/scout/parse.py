@@ -11,19 +11,90 @@ class Request:
     default_cap: bool = False
 
 
-_BUDGET = re.compile(
-    r"\b(?:budget(?: of| is)?|cap(?: of| is)?|under|up to|max|i have)[: ]+(\d+)\b"
-    r"(?!\.\d)(?:[ -]+credits?\b)?|(?<![\w.-])(\d+)[ -]+credits?\b",
+_SMALL = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+]
+_WORDS = {word: i for i, word in enumerate(_SMALL)}
+for i, tens in enumerate(
+    ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"], 2
+):
+    _WORDS[tens] = 10 * i
+    for j, unit in enumerate(_SMALL[1:10], 1):
+        _WORDS[f"{tens} {unit}"] = 10 * i + j
+_WORDS["one hundred"] = _WORDS["a hundred"] = _WORDS["hundred"] = 100
+_WORD_PATTERN = "|".join(sorted(_WORDS, key=len, reverse=True)).replace(" ", "[ -]")
+_AMOUNT = rf"(?P<amount>\d{{1,3}}(?:,\d{{3}})+|\d+|{_WORD_PATTERN})(?![.,]\d)"
+_UNIT = r"(?:[ -]+(?:credits?|creds?)| *c)\b"
+_EXPLICIT = re.compile(
+    r"\b(?:budget|cap|max|up to|i (?:only )?have|only have|i['’]ve got|spend)"
+    rf"(?: of| is| to)?[: ]+\$?{_AMOUNT}(?:{_UNIT}|\b(?! +(?:minutes?|seconds?|hours?|agents?)\b))",
+    re.IGNORECASE,
+)
+_BUDGET_SUFFIX = re.compile(rf"(?<![\w.,-]){_AMOUNT}{_UNIT} +budget\b", re.IGNORECASE)
+_PRICED = re.compile(
+    rf"(?<![\w.,-])(?:under |below )?{_AMOUNT}{_UNIT}",
+    re.IGNORECASE,
+)
+_DOLLARS = re.compile(rf"\${_AMOUNT}\b", re.IGNORECASE)
+_FOLLOW_AMOUNT = re.compile(
+    rf"(?:(?:what|how) about |(?:lower|raise|change) (?:it|the cap) to |try )?{_AMOUNT}[?!.]*",
+    re.IGNORECASE,
+)
+
+
+def _budget(text, previous):
+    match = (
+        _EXPLICIT.search(text)
+        or _BUDGET_SUFFIX.search(text)
+        or _DOLLARS.search(text)
+        or _PRICED.search(text)
+    )
+    if not match and previous:
+        match = _FOLLOW_AMOUNT.fullmatch(text)
+    if not match:
+        return None, text
+    amount = match["amount"].lower().replace("-", " ").replace(",", "")
+    cap = int(amount) if amount.isdecimal() else _WORDS[amount]
+    return cap, text[: match.start()] + text[match.end() :]
+
+
+_NEGATED = re.compile(
+    r"\b(?:no privacy(?: needs?)?|privacy (?:doesn't|does not) matter|"
+    r"privacy (?:isn't|is not) (?:needed|required|important)|"
+    r"(?:don't|do not) (?:(?:exclude|omit|leave out)(?: \w+){0,4} notes?|"
+    r"(?:leave|keep)(?: \w+){0,4} notes? out|keep private))\b",
     re.IGNORECASE,
 )
 _PRIVACY = re.compile(
-    r"\b(?:internal|private|confidential|privacy|do(?:n't|n’t| not) repeat)\b", re.IGNORECASE
+    r"\b(?:internal|private|confidential|privacy|secret|"
+    r"(?:omit|exclude|(?:don't|do not) (?:repeat|include)|(?:leave|keep) out)"
+    r"(?: \w+){0,4} notes?|(?:leave|keep)(?: \w+){0,4} notes? out)\b",
+    re.IGNORECASE,
 )
 _FILLER = re.compile(
     r"\b(?:what if|how about|what about|what['’]s|what is|anything|cheapest|option|"
     r"i|we|my|our|the|a|an|now|only|have|has|is|can|need|want|agent|agents|something|"
-    r"spend|afford|instead|please|just|make|it|to|with|for|budget|change|lower|raise|"
-    r"which one should i hire|who should i hire)\b|[^\w]+",
+    r"spend|afford|instead|please|just|make|it|to|with|for|budget|cap|change|lower|raise|try|said|less|"
+    r"show me|which one should i hire|who should i hire)\b|[^\w]+",
     re.IGNORECASE,
 )
 _HELP = re.compile(
@@ -51,12 +122,9 @@ _PROJECT = re.compile(
 
 def parse_request(text: str, previous: Request | None = None, *, repo=False) -> Request:
     text = text[:4000].strip()
-    match = _BUDGET.search(text)
-    cap = int(match[1] or match[2]) if match else None
-    if text.isdecimal() and previous:
-        cap, text = int(text), ""
+    cap, job = _budget(text, previous)
     shopping = bool(_SHOP.search(text)) or repo
-    job = _SHOP.sub("", _BUDGET.sub("", text))
+    job = _SHOP.sub("", job)
     job = re.sub(r"([.?!])[.?!\s]+$", r"\1", job)
     if not _FILLER.sub("", job):
         return Request(
@@ -80,4 +148,9 @@ def parse_request(text: str, previous: Request | None = None, *, repo=False) -> 
     job = re.sub(r"^(?:(?:what|how) about|i (?:only )?have)\s*", "", job, flags=re.IGNORECASE)
     job = re.sub(r"\s*(?:which one should i hire|instead)[?.!]*$", "", job, flags=re.IGNORECASE)
     job = re.sub(r"\s+(?:for|with|at)\s*[?.!]*$", "", job, flags=re.IGNORECASE)
-    return Request(job.strip(" ,:;-").lstrip(". "), cap, bool(_PRIVACY.search(text)), project)
+    return Request(
+        job.strip(" ,:;-").lstrip(". "),
+        cap,
+        bool(_PRIVACY.search(_NEGATED.sub("", text.replace("’", "'")))),
+        project,
+    )

@@ -1,0 +1,234 @@
+"""Matching on saved real marketplace listings. Nothing here uses the network."""
+
+import asyncio
+import json
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from agents.scout import chat, github, match
+from agents.scout.core import build_plan
+
+MARKET = Path(__file__).parent / "fixtures" / "scout" / "market.json"
+LISTINGS = json.loads(MARKET.read_text(encoding="utf-8"))["listings"]
+NAMES = {row["name"]: row for row in LISTINGS}
+DEMO = (
+    "What should my project buy? We're making a tool that helps hackathon teams record and "
+    "explain their demo. 60 credits"
+)
+# Message, budget, and the fewest picks a buyer should get from the keyword fallback.
+MESSAGES = [
+    (DEMO, 60, 2),
+    ("I need a voice for my demo video, 20 credits", 20, 1),
+    ("narrated demo video with captions, 60 credits", 60, 2),
+    (
+        (
+            "What should my project buy? We're building a trading agent that watches crypto "
+            "markets and places testnet trades. 50 credits"
+        ),
+        50,
+        2,
+    ),
+    (
+        (
+            "What should my project buy? We're building a research assistant that answers "
+            "questions with sources. 40 credits"
+        ),
+        40,
+        2,
+    ),
+    (
+        (
+            "What should my project buy? We're making a content tool that writes and schedules "
+            "social media posts. 30 credits"
+        ),
+        30,
+        2,
+    ),
+    (
+        (
+            "What should my project buy? We're building a customer support bot for a small "
+            "online shop. 100 credits"
+        ),
+        100,
+        2,
+    ),
+    ("I just need any 3 agents that work well together for under 30 credits", 30, 2),
+]
+
+
+@pytest.fixture(autouse=True)
+def offline(tmp_path, monkeypatch):
+    monkeypatch.delenv("ASI_ONE_API_KEY", raising=False)
+    monkeypatch.setattr(chat, "_previous", None)
+    monkeypatch.setattr(chat, "PLAN", tmp_path / "plan.json")
+    monkeypatch.setattr(chat, "_load", lambda: (LISTINGS, datetime(2026, 12, 18, 13, 29), False))
+    monkeypatch.setattr(github, "_fetch", Mock(side_effect=AssertionError("unexpected fetch")))
+    monkeypatch.setattr(match, "_cache", {})
+    monkeypatch.setattr(match, "_pending", {})
+
+
+def plan():
+    return json.loads(chat.PLAN.read_text())
+
+
+def picks():
+    result = plan()
+    names = result["shopping_list"] or ([result["selected"]] if result["selected"] else [])
+    return [next(c for c in result["candidates"] if c["name"] == name) for name in names]
+
+
+def model(monkeypatch, **kwargs):
+    monkeypatch.setenv("ASI_ONE_API_KEY", "offline")
+    ask = AsyncMock(**kwargs)
+    monkeypatch.setattr(match, "ask_asi_one", ask)
+    return ask
+
+
+def shown(cap):
+    return [row for row in LISTINGS if row["price"] <= cap]
+
+
+def index(prefix, cap):
+    """The index the model would use: its table holds only listings within budget."""
+    return next(i for i, row in enumerate(shown(cap)) if row["name"].startswith(prefix))
+
+
+def check_rules(chosen, cap):
+    """Every pick is a real listing at its real price, and the basket rules hold."""
+    for pick in chosen:
+        real = NAMES[pick["name"]]
+        assert (pick["creator"], pick["price"]) == (real["creator"], real["price"])
+        assert pick["fit"].strip()
+    creators = [pick["creator"].casefold() for pick in chosen]
+    assert len(set(creators)) == len(creators) <= 3
+    assert sum(pick["price"] for pick in chosen) <= cap
+
+
+@pytest.mark.parametrize(("message", "cap", "fewest"), MESSAGES)
+def test_keyword_fallback_finds_picks(message, cap, fewest):
+    answer = chat.handle(message)
+    chosen = picks()
+    assert len(chosen) >= fewest, answer
+    assert "no purchase" not in answer
+    assert plan()["cap"] == cap
+    check_rules(chosen, cap)
+
+
+def test_fake_model_picks_are_used(monkeypatch):
+    voice, script, tester = (
+        index(name, 60) for name in ("🎅 Santa Voice", "MediaDirector", "Agent Tester")
+    )
+    ask = model(
+        monkeypatch,
+        return_value={
+            "matches": (
+                f"narration|{voice}|3|Reads the demo aloud as an MP3\n"
+                f"demo script|{script}|2|Writes a 30-second demo script\n"
+                f"testing|{tester}|1|Checks agent replies, not the recording"
+            )
+        },
+    )
+    answer = chat.handle(DEMO)
+    chosen = picks()
+    assert [pick["name"] for pick in chosen] == [
+        LISTINGS[i]["name"] for i in (voice, script, tester)
+    ]
+    assert "Reads the demo aloud as an MP3" in answer
+    # A strength 1 pick is labelled, not dropped.
+    assert chosen[2]["fit"].startswith("Partial fit: ")
+    check_rules(chosen, 60)
+    instructions, data, _ = ask.await_args.args
+    assert instructions == match._PROJECT
+    # The model sees every listing within budget, and no creator names.
+    assert len(data["listings"].splitlines()) == len(shown(60)) + 1
+    assert not any(
+        row["creator"] in data["listings"] for row in LISTINGS if len(row["creator"]) > 6
+    )
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        {"side_effect": TimeoutError},
+        {"side_effect": RuntimeError("model down")},
+        {"return_value": {"matches": "Sure! Here are some great agents for you."}},
+        {"return_value": {"matches": "voice|not a number|3|Speaks"}},
+        {"return_value": {"wrong": "shape"}},
+        {"return_value": None},
+    ],
+)
+def test_model_failure_falls_back(monkeypatch, result):
+    expected = match.local_matches(DEMO, LISTINGS, True)
+    ask = model(monkeypatch, **result)
+    assert asyncio.run(match.rank(DEMO, LISTINGS, True, 60)) == expected
+    ask.assert_awaited_once()
+    assert expected
+
+
+def test_slow_model_times_out(monkeypatch):
+    async def slow(*args):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(match, "MODEL_TIMEOUT", 0.01)
+    monkeypatch.setenv("ASI_ONE_API_KEY", "offline")
+    monkeypatch.setattr(match, "ask_asi_one", slow)
+    answer = chat.handle(DEMO)
+    assert len(picks()) >= 2 and "no purchase" not in answer
+
+
+def test_model_cannot_add_a_listing(monkeypatch):
+    voice = index("🎅 Santa Voice", 20)
+    real = shown(20)[voice]
+    model(
+        monkeypatch,
+        return_value={
+            "matches": (
+                f"narration|{len(shown(20))}|3|Invented Voice Pro by nobody, 1 credit\n"
+                "narration|-1|3|Negative index\n"
+                "narration|Invented Agent|3|A name instead of an index\n"
+                f"narration|{voice}|3|Reads the demo aloud"
+            )
+        },
+    )
+    rows = asyncio.run(match.rank("voice for my demo", LISTINGS, False, 20))
+    assert [row["name"] for row in rows] == [real["name"]]
+    assert (rows[0]["price"], rows[0]["creator"]) == (real["price"], real["creator"])
+
+
+def test_model_rows_on_one_line():
+    text = "narration|4|3|Reads aloud|demo script|7|2|Writes the script"
+    rows = match.parse_matches(text, LISTINGS, project=True)
+    assert rows == [("narration", 4, 3, "Reads aloud"), ("demo script", 7, 2, "Writes the script")]
+
+
+def test_model_never_sees_listings_over_budget(monkeypatch):
+    ask = model(monkeypatch, return_value={"matches": ""})
+    asyncio.run(match.rank("voice", LISTINGS, False, 4))
+    table = ask.await_args.args[1]["listings"].splitlines()[1:]
+    assert table and all(int(line.split(" | ")[3]) <= 4 for line in table)
+
+
+def test_three_creators_and_budget(monkeypatch):
+    # Three needs, but two of the listings share a creator and the budget fits only two.
+    by_creator = {}
+    for row in LISTINGS:
+        by_creator.setdefault(row["creator"], []).append(row)
+    pair = next(rows[:2] for rows in by_creator.values() if len(rows) >= 2)
+    other = next(r for r in LISTINGS if r["creator"] != pair[0]["creator"] and r["price"] > 0)
+    cap = max(row["price"] for row in (*pair, other)) + min(row["price"] for row in pair)
+    rows = [f"need {n}|{shown(cap).index(row)}|3|Fit {n}" for n, row in enumerate((*pair, other))]
+    model(monkeypatch, return_value={"matches": "\n".join(rows)})
+    matches = asyncio.run(match.rank("a project", LISTINGS, True, cap))
+    result = build_plan("a project", cap, False, matches, project=True)
+    chosen = [c for c in result["candidates"] if c["name"] in result["shopping_list"]]
+    assert chosen
+    check_rules(chosen, cap)
+    assert not {pair[0]["name"], pair[1]["name"]} <= set(result["shopping_list"])
+
+
+def test_nothing_fits_is_said_plainly():
+    answer = chat.handle("I need a submarine welding certification, 20 credits")
+    assert plan()["selected"] is None and "no purchase" in answer

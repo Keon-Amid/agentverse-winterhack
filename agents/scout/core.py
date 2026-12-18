@@ -2,6 +2,7 @@
 
 from itertools import product
 
+from .market import valid_price
 from .match import local_matches
 
 
@@ -47,6 +48,7 @@ def _basket(ranked, cap):
 
 def build_plan(job: str, cap: int, require_privacy: bool, entries: list, *, project=False) -> dict:
     """Use local matching for direct calls, or the enriched matches from chat."""
+    entries = [e for e in entries if isinstance(e, dict) and valid_price(e.get("price"))]
     if entries and "score" not in entries[0]:
         entries = local_matches(
             job,

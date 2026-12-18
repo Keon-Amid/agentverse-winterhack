@@ -99,3 +99,10 @@ def test_model_uses_local_prices_and_validates_indices(monkeypatch):
     assert result == [dict(ROWS[3], need="visuals", score=3, fit="Draws pictures")]
     ask.return_value = {"matches": "voice|-1|3|Fake service"}
     assert asyncio.run(match.rank("voice", ROWS)) == match.local_matches("voice", ROWS)
+
+
+def test_partial_refresh_skips_bad_rows():
+    data = json.loads(SAMPLE.read_text())
+    data["listings"].extend([None, {}, dict(data["listings"][0], price=-1)])
+    snapshot = market.fetch_snapshot(lambda: data)
+    assert len(snapshot["listings"]) == 2 and snapshot["skipped"]

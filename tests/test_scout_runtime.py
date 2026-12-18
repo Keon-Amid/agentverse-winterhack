@@ -125,7 +125,7 @@ def test_sender_persistence_and_ranking():
     assert send(text) == f"Recorded: {ADDRESS} passed"
     path = reports.REPORTS / f"{ADDRESS}.json"
     assert json.loads(path.read_text()) == data
-    assert "**Studio** by River, 15 credits. Verified by Benchmark." in chat.handle(ASK)
+    assert "**Studio** by River, 15 credits. Passed Benchmark." in chat.handle(ASK)
     chat._reports.clear()
     chat.startup()
     path.unlink()
@@ -146,7 +146,7 @@ def test_name_only_when_no_address(key):
     assert send(json.dumps(report(**{key: "sTuDiO"}))) == f"Recorded: {ADDRESS} passed"
     assert "Not tested" in chat.handle(ASK)
     send(json.dumps(report(**{key: "BOOTH"})))
-    assert "**Booth** by River, 15 credits. Verified" in chat.handle(ASK)
+    assert "**Booth** by River, 15 credits. Passed Benchmark" in chat.handle(ASK)
     assert json.loads(chat.PLAN.read_text())["candidates"][0]["agent"] == ADDRESS
 
 
@@ -156,3 +156,10 @@ def test_name_only_when_no_address(key):
 def test_invalid_report(changes):
     assert "valid Benchmark" in send(json.dumps(report(**changes)))
     assert not chat._reports and not reports.REPORTS.exists()
+
+
+def test_bad_saved_report():
+    market.save_json(reports.REPORTS / f"{ADDRESS}.json", report(passed=None))
+    answer = chat.handle(ASK)
+    assert "**Reader**" in answer and "Not tested" in answer
+    assert answer.lower().count("skipped") == 1

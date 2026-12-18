@@ -1,6 +1,8 @@
 """Buyer chat and per-conversation follow-ups."""
 
 import asyncio
+import hashlib
+import json
 import logging
 import re
 from dataclasses import replace
@@ -33,13 +35,14 @@ _previous: Request | None = None
 _sessions: dict[tuple, Request] = {}
 _snapshot: dict | None = None
 _reports: dict[str, dict] = {}
+_skipped_reports: set[str] = set()
 _record_lock = asyncio.Lock()
 
 
 def startup():
-    global _snapshot, _reports
+    global _snapshot, _reports, _skipped_reports
     _snapshot = market.load_snapshot(LISTINGS)
-    _reports = reports.load_reports()
+    _reports, _skipped_reports = reports.load_reports()
 
 
 async def refresh_market(fetcher=market.fetch):
@@ -57,9 +60,18 @@ def _load():
     if _snapshot is None:
         startup()
     snapshot = _snapshot
-    entries, _ = load_catalog(CATALOG)
-    listings = reports.join(snapshot["listings"], entries, _reports.copy())
-    return listings, datetime.fromisoformat(snapshot["fetched_at"]).astimezone()
+    rejected = _skipped_reports.copy()
+    entries, notices = load_catalog(CATALOG, rejected=rejected)
+    listings = reports.join(snapshot["listings"], entries, _reports.copy(), rejected)
+    skipped = bool(notices or _skipped_reports or snapshot.get("skipped"))
+    return listings, datetime.fromisoformat(snapshot["fetched_at"]).astimezone(), skipped
+
+
+def _save_plan(plan, session):
+    if session is not None:
+        key = hashlib.sha256(json.dumps(session, default=str).encode()).hexdigest()
+        save_json(PLAN.parent / "plans" / f"{key}.json", plan)
+    save_json(PLAN, plan)
 
 
 async def _record(text, sender):
@@ -77,6 +89,7 @@ async def _record(text, sender):
             await asyncio.to_thread(startup)
         await asyncio.to_thread(save_json, path, report)
         _reports[report["agent"]] = report
+        _skipped_reports.discard(report["agent"])
     return f"Recorded: {report['agent']} {'passed' if report['passed'] else 'failed'}"
 
 
@@ -88,7 +101,7 @@ def _short_name(name):
     return name if len(name) <= 60 else name[:60].rstrip() + "…"
 
 
-def _reply(request, plan, count, fetched):
+def _reply(request, plan, count, fetched, skipped):
     candidates = {c["name"]: c for c in plan["candidates"]}
     names = plan["shopping_list"] if request.project else list(candidates)[:1]
     picks = [candidates[name] for name in names]
@@ -98,11 +111,17 @@ def _reply(request, plan, count, fetched):
     blocks = []
     if picks:
         intro = (
-            "I found one match" if len(picks) == 1 else f"I recommend these {len(picks)} listings"
+            "I recommend this listing"
+            if len(picks) == 1
+            else f"I recommend these {len(picks)} listings"
         )
+        if not request.project and any(
+            c["price"] == picks[0]["price"] for c in plan["candidates"][1:]
+        ):
+            intro += " in a price tie"
         blocks.append(f"{intro}. {summary}")
     for c in picks:
-        badge = "Verified by Benchmark" if c["passed"] else "Not tested"
+        badge = "Passed Benchmark" if c["passed"] is True else "Not tested"
         name = _short_name(c["name"])
         creator = " ".join(c["creator"].split())[:35]
         fit = " ".join(c["fit"].split())[:115]
@@ -117,6 +136,8 @@ def _reply(request, plan, count, fetched):
         blocks.append(summary)
     if request.require_privacy and any(c["private"] is None for c in picks):
         blocks.append("Private-note handling is untested. Leave sensitive details out.")
+    if skipped:
+        blocks.append("Skipped invalid or missing listings or test data.")
     source = f"Based on {count} marketplace listings as of {fetched:%H:%M}."
     return "\n\n".join([*blocks, TESTING, PAYMENT, source])
 
@@ -155,6 +176,11 @@ async def respond(text: str, session: tuple | None = None) -> str:
                 request = replace(request, project=True)
             if request.project and request.cap is None:
                 request = replace(request, cap=100, default_cap=True)
+        if request.cap is None and previous and previous.job and previous.cap is not None:
+            return (
+                "What budget should I use for the last job? "
+                "For a new job, send the job and budget together."
+            )
         if session is None:
             _previous = request
         else:
@@ -168,7 +194,7 @@ async def respond(text: str, session: tuple | None = None) -> str:
         if request.cap is None:
             return "What is your budget in credits?"
 
-        listings, fetched = await asyncio.to_thread(_load)
+        listings, fetched, skipped = await asyncio.to_thread(_load)
         if request.require_privacy and not terms(request.job):
             matches = [
                 dict(r, score=1, need="privacy", fit="tested for private-note handling")
@@ -176,12 +202,12 @@ async def respond(text: str, session: tuple | None = None) -> str:
                 if private_of(r.get("report_data") or {}, r.get("probe_data")) is not None
             ]
         else:
-            matches = await rank(request.job, listings, request.project)
+            matches = await rank(request.job, listings, request.project, request.cap)
         plan = build_plan(
             request.job, request.cap, request.require_privacy, matches, project=request.project
         )
-        await asyncio.to_thread(save_json, PLAN, plan)
-        return _reply(request, plan, len(listings), fetched)
+        await asyncio.to_thread(_save_plan, plan, session)
+        return _reply(request, plan, len(listings), fetched, skipped)
     except Exception:
         logging.getLogger(__name__).exception("Scout request failed")
         return APOLOGY

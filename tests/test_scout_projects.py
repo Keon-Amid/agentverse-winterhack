@@ -35,7 +35,7 @@ def offline(tmp_path, monkeypatch):
     monkeypatch.delenv("ASI_ONE_API_KEY", raising=False)
     monkeypatch.setattr(chat, "_previous", None)
     monkeypatch.setattr(chat, "PLAN", tmp_path / "plan.json")
-    monkeypatch.setattr(chat, "_load", lambda: (ROWS, datetime(2026, 12, 18, 13, 3)))
+    monkeypatch.setattr(chat, "_load", lambda: (ROWS, datetime(2026, 12, 18, 13, 3), False))
     monkeypatch.setattr(github, "_fetch", Mock(side_effect=AssertionError("unexpected fetch")))
 
 
@@ -114,7 +114,7 @@ def test_project_model(monkeypatch):
     monkeypatch.setattr(match, "ask_asi_one", ask)
     answer = chat.handle("My project helps students explain their homework.")
     assert "Reads aloud" in answer and plan()["shopping_list"] == ["Reader", "Film"]
-    assert ask.await_args.args[1]["project"] is True
+    assert ask.await_args.args[0] == match._PROJECT
     ask.side_effect = TimeoutError
     chat.handle(PROJECT)
     assert len(plan()["shopping_list"]) == 3
@@ -150,7 +150,7 @@ def test_readme(monkeypatch):
     assert [call.args[0] for call in fetch.call_args_list] == [
         f"/org-name/repo_1/{branch}/README.md" for branch in ("HEAD", "main", "master")
     ]
-    chat.handle("under 30")
+    chat.handle("under 30 credits")
     assert fetch.call_count == 3 and plan()["cap"] == 30
 
 
@@ -185,7 +185,7 @@ def test_short_description_and_single_job():
 
 def test_failed_matches_never_appear_in_reply(monkeypatch):
     bad = dict(ROWS[0], report="bad.json", report_data={"passed": False})
-    monkeypatch.setattr(chat, "_load", lambda: ([bad, ROWS[1]], datetime.now()))
+    monkeypatch.setattr(chat, "_load", lambda: ([bad, ROWS[1]], datetime.now(), False))
     answer = chat.handle("Voice for 60 credits")
     assert "Voice Studio" not in answer and "- **Reader** by River" in answer
     assert answer.count("failed Benchmark") == 1
