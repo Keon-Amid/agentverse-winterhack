@@ -1,10 +1,48 @@
-from agents.common import make_agent
-from agents.scout.chat import handle
+"""Keep buyer context in Scout. The shared make_agent handler receives only text."""
+
+import os
+from datetime import UTC, datetime
+
+from uagents import Agent, Context, Protocol
+from uagents_core.contrib.protocols.chat import (
+    ChatAcknowledgement,
+    ChatMessage,
+    TextContent,
+    chat_protocol_spec,
+)
+
+from agents.common import chat_reply
+from agents.scout.chat import respond
+
+chat = Protocol(spec=chat_protocol_spec)
+
+
+@chat.on_message(ChatMessage)
+async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
+    await ctx.send(
+        sender, ChatAcknowledgement(timestamp=datetime.now(UTC), acknowledged_msg_id=msg.msg_id)
+    )
+    text = " ".join(c.text for c in msg.content if isinstance(c, TextContent)).strip()
+    if text:
+        answer = await respond(text, (sender, ctx.session))
+        await ctx.send(sender, chat_reply(answer))
+
+
+@chat.on_message(ChatAcknowledgement)
+async def on_ack(ctx: Context, sender: str, msg: ChatAcknowledgement):
+    pass
+
 
 if __name__ == "__main__":
-    make_agent(
-        "scout",
-        "I compare test results and prices to recommend an agent within your credit budget.",
-        8003,
-        handle,
-    ).run()
+    seed = os.environ.get("AGENT_SEED")
+    if not seed:
+        raise SystemExit("AGENT_SEED is missing. Copy .env.example to .env and fill it in.")
+    agent = Agent(
+        name="scout",
+        seed=f"{seed}:scout",
+        description="I compare test results and prices to recommend an agent within your budget.",
+        port=8003,
+        mailbox=True,
+    )
+    agent.include(chat, publish_manifest=True)
+    agent.run()

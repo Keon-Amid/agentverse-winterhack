@@ -19,6 +19,9 @@ FOLLOW_UP = "What if I only have 10 credits?"
 @pytest.fixture(autouse=True)
 def offline(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ASI_ONE_API_KEY", raising=False)
+    monkeypatch.setattr(chat, "LISTINGS", tmp_path / "listings.json")
+    chat.LISTINGS.write_text('{"listings": []}')
     monkeypatch.setattr(chat, "_previous", None)
     monkeypatch.setattr(chat, "CATALOG", FIXTURES / "catalog.json")
 
@@ -132,3 +135,131 @@ def test_wrong_agent(monkeypatch):
     catalog_with(monkeypatch, [dict(row, report=str(FIXTURES / "clear.json"))])
     with pytest.raises(ValueError, match="agent does not match"):
         load_catalog(chat.CATALOG)
+
+
+def listing(name, price, description="Summarizes documents", agent=None):
+    return {
+        "name": name,
+        "price": price,
+        "creator": "Sam",
+        "description": description,
+        "agent": agent,
+        "type": "agent",
+        "url": None,
+    }
+
+
+def test_marketplace_and_plan():
+    rows = [
+        listing("New Brief", 11, agent="agent1qbriefly"),
+        listing("Clear Copy", 18),
+        listing("Quick", 3),
+        listing("Premium", 70),
+        listing("Luxury", 90),
+        listing("Painter", 1, "Draws pictures"),
+    ]
+    chat.LISTINGS.write_text(json.dumps({"listings": rows}))
+    answer = chat.handle(DEMO)
+    assert "I recommend Clear Copy at 18 credits" in answer
+    assert "Tested\n" in answer
+    assert "New Brief, 11 credits" in answer
+    assert "Not tested yet\nQuick by Sam, 3 credits — Summarizes documents" in answer
+    assert "can't vouch" in answer and chat.BENCHMARK in answer
+    assert "Test my agent agent1q... It does X" in answer
+    assert "70 credits" in answer and "90 credits" not in answer
+    assert "Painter" not in answer
+    assert len(answer) < 1500
+    plan = json.loads(chat.PLAN.read_text())
+    assert set(plan) == {
+        "job",
+        "cap",
+        "require_privacy",
+        "candidates",
+        "selected",
+        "reason",
+        "refs",
+    }
+    assert len(plan["candidates"]) == 2
+    for candidate in plan["candidates"]:
+        assert set(candidate) == {"agent", "price", "passed", "private", "report"}
+    assert plan["selected"] == "agent1qclearcopy"
+    assert {c["price"] for c in plan["candidates"]} == {11, 18}
+
+
+def test_follow_ups():
+    chat.LISTINGS.write_text(
+        json.dumps(
+            {
+                "listings": [
+                    listing("Voices", 25, "TTS"),
+                    listing("Read", 9, "Narration"),
+                    listing("Studio", 15, "Voice for videos"),
+                    listing("Dub", 4, "Narration"),
+                ]
+            }
+        )
+    )
+    chat.handle(DEMO)
+    assert "Clear Copy" in chat.handle("what's the cheapest")
+    assert "Clear Copy" in chat.handle("anything under 20")
+    answer = chat.handle("what about voice instead")
+    assert "I recommend no purchase" in answer
+    assert "Clear Copy" not in answer
+    assert "25 credits" in answer and "Read by Sam" in answer
+    plan = json.loads(chat.PLAN.read_text())
+    assert plan["job"] == "voice" and plan["cap"] == 20
+    assert plan["candidates"] == []
+    answer = chat.handle("what’s the cheapest?")
+    assert answer.index("Dub by Sam") < answer.index("Studio by Sam")
+
+
+def test_help_and_missing_job():
+    assert "Scout" in chat.handle("Hi!")
+    assert "Benchmark" in chat.handle("what can you do?")
+    assert "What job" in chat.handle("I have 20 credits")
+    assert "no relevant marketplace listings" in chat.handle("Repair a bicycle")
+    assert json.loads(chat.PLAN.read_text())["cap"] == 20
+
+
+def test_buyer_sessions(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(chat, "_sessions", {})
+    asyncio.run(chat.respond(DEMO, ("one", "session")))
+    assert "What job" in asyncio.run(chat.respond("under 10", ("two", "session")))
+    assert "Clear Copy" in asyncio.run(chat.respond("under 20", ("one", "session")))
+
+
+def test_handler_error():
+    chat.LISTINGS.write_text("bad json")
+    assert chat.handle(DEMO) == chat.APOLOGY
+    assert chat.handle(None) == chat.APOLOGY
+
+
+def test_many_matches():
+    rows = [listing(f"Summary {i}", 1) for i in range(60)]
+    chat.LISTINGS.write_text(json.dumps({"listings": rows}))
+    answer = chat.handle(DEMO)
+    assert len(answer) < 1500
+    assert "Tested" in answer and "Not tested yet" in answer
+    assert answer.endswith(chat.PAYMENT)
+
+
+def test_protocol_acknowledges_before_reply(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from agents.common import ChatAcknowledgement, chat_reply
+    from agents.scout.__main__ import on_chat
+
+    monkeypatch.setattr(chat, "_sessions", {})
+    context = SimpleNamespace(send=AsyncMock(), session="session-a")
+    message = chat_reply(DEMO)
+    asyncio.run(on_chat(context, "buyer", message))
+    ack, reply = context.send.await_args_list
+    assert isinstance(ack.args[1], ChatAcknowledgement)
+    assert ack.args[1].acknowledged_msg_id == message.msg_id
+    assert reply.args[0] == "buyer"
+    assert "Clear Copy" in reply.args[1].content[0].text
+    assert chat._sessions["buyer", "session-a"].cap == 50

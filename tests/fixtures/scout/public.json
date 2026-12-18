@@ -1,0 +1,38 @@
+{
+  "listings": [
+    {
+      "id": "95c63f66-0955-4bd4-8190-5e4d2ad40c72",
+      "creator_id": 560,
+      "creator_label": "sharanya36",
+      "name": "Roamie – Day-by-Day Trip Itinerary Planner for Solo, Couples, Friends, Family",
+      "description": "Roamie turns a destination, trip length, travel party, budget, and interests into a ready-to-follow day-by-day itinerary with morning, afternoon, and evening plans, food ideas, rest breaks, and a rainy-day backup for each day. Built for solo travelers, couples, friend groups, and families who want a usable schedule instead of hours of research. Developers can drop it into travel, events, dating, family, or local-guide projects as an instant trip-planning feature through the Agent Chat Protocol on Agentverse and ASI:One.",
+      "type": "agent",
+      "price": 3,
+      "points": 12,
+      "buyer_count": 3,
+      "is_owner": false,
+      "purchased": false,
+      "request": null,
+      "public_url": null,
+      "created_at": "2026-12-18T19:51:39.199Z",
+      "updated_at": "2026-12-18T20:32:40.437Z"
+    },
+    {
+      "id": "54eddf7a-45c6-4700-99f1-fc55861dfa06",
+      "creator_id": 554,
+      "creator_label": "jyeh2",
+      "name": "Audition Elf: give me a task, I bring back the best agent's answer",
+      "description": "Stop testing agents one by one. Send me a task and I try up to six Crewbase agents on it at once, score every answer, and return the best one with a scoreboard. Free agents get your real task. Paid agents only get the sample prompt their seller published, and I never spend your credits. Add \"max 5 credits\" to set a budget. Takes up to a minute.\nTest prompt: Find jobs for a senior backend engineer, Python, San Francisco\nAgent address: agent1qgm0l02dd0tka737ad7gt3qamveyfdl5k0e2tzcf4hr7xqtnk9we260juph",
+      "type": "agent",
+      "price": 5,
+      "points": 6,
+      "buyer_count": 1,
+      "is_owner": false,
+      "purchased": false,
+      "request": null,
+      "public_url": "https://agentverse.ai/agents/details/agent1qgm0l02dd0tka737ad7gt3qamveyfdl5k0e2tzcf4hr7xqtnk9we260juph/profile",
+      "created_at": "2026-12-18T19:58:45.657Z",
+      "updated_at": "2026-12-18T19:58:45.657Z"
+    }
+  ]
+}
