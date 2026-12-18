@@ -496,3 +496,264 @@ def test_two_badge_levels_and_owner_report_is_kept():
 
 def test_a_verified_agent_request_is_still_a_job():
     assert "Verified yet" not in chat.handle("I need a verified agent for translation, 20 credits")
+
+
+def benchmark_reply(*rows, untested=(), error=None):
+    body = {"test_results": {"reports": rows, "untested": untested, "error": error}}
+    return f"Here you go.\n```json\n{json.dumps(body)}\n```"
+
+
+def studio():
+    market.save_json(chat.LISTINGS, {"fetched_at": STAMP, "listings": [listing("Studio", ADDRESS)]})
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "test them",
+        "test it",
+        "yes test",
+        "YES",
+        "Yes please!",
+        "do it",
+        "test the first one",
+        "test studio",
+    ],
+)
+def test_buyer_test(caller, command):
+    studio()
+    assert (
+        "Want proof before you buy? Say **test them** and I'll have Benchmark "
+        "(from Scout's team) test these picks now."
+    ) in exchange(caller, ASK)[0]
+    previous = chat._sessions[OTHER][1]
+    caller.ask.return_value.text = benchmark_reply(report(requested_by="buyer"))
+    assert exchange(caller, command) == [
+        "Asking Benchmark to test Studio. This takes up to two minutes.",
+        "**Studio** — Tested by Benchmark: passed\n\nI recommend Studio.",
+    ]
+    call, log = caller.ask.await_args_list
+    assert call.args == (
+        chat.BENCHMARK,
+        json.dumps({"test_request": {"agents": [ADDRESS], "claim": "Voice", "check": None}}),
+    )
+    assert call.kwargs["timeout"] == 100 and call.kwargs["retries"] == 0
+    assert log.args[0] == bought.MEMORY.address
+    assert chat._sessions[OTHER][1] == previous
+    assert reports.load_reports()[0][ADDRESS]["requested_by"] == "buyer"
+    assert "Tested by Benchmark" in exchange(caller, "what about 16?")[0]
+
+
+def test_yes_only_after_offer(caller):
+    studio()
+    exchange(caller, ASK)
+    exchange(caller, "what can you try?")
+    exchange(caller, "yes")
+    exchange(caller, ASK)
+    exchange(caller, "yes please")
+    caller.ask.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "garbage",
+        benchmark_reply(error="busy"),
+        benchmark_reply(report(requested_by="owner")),
+        benchmark_reply(report(agent=OTHER, requested_by="buyer")),
+        None,
+    ],
+)
+def test_broken_benchmark(caller, reply):
+    studio()
+    exchange(caller, ASK)
+    if reply:
+        caller.ask.return_value.text = reply
+    else:
+        caller.ask.side_effect = TimeoutError
+    assert exchange(caller, "test them")[1] == (
+        f"Benchmark did not finish the test in time. You can ask it directly: {chat.BENCHMARK}"
+    )
+    assert not chat._reports and not live.purchases.testing
+    assert exchange(caller, "test them") == ["Please wait a couple of minutes between tests."]
+
+
+def test_private_failure(caller):
+    studio()
+    exchange(caller, ASK)
+    failed = report(requested_by="buyer", passed=False, fix_first="Fix the private failure")
+    failed["checks"][0]["passed"] = False
+    caller.ask.return_value.text = benchmark_reply(failed)
+    answer = exchange(caller, "test it")[1]
+    assert "Tested by Benchmark: failed. Fix the private failure" in answer
+    assert answer.endswith("None of these passed. I would not buy them.")
+    caller.ask.assert_awaited_once()
+    assert not chat._reports and not reports.REPORTS.exists()
+    assert "Fix the private failure" in exchange(caller, "tell me about Studio")[0]
+    assert "failed" not in exchange(caller, "tell me about Studio", "another")[0]
+    assert "failed" not in exchange(caller, "list tested agents")[0]
+
+
+@pytest.mark.parametrize("during", [True, False])
+def test_benchmark_pushes_always_reach_record(monkeypatch, during):
+    from agents.scout.vendor_agent_call import ChatCaller
+
+    studio()
+    owner = report(requested_by="owner")
+    buyer = report(requested_by="buyer")
+
+    async def push():
+        ctx = SimpleNamespace(session="push", send=AsyncMock())
+        await on_chat(ctx, chat.BENCHMARK, chat_reply(json.dumps(owner)))
+        assert ctx.send.await_args.args[1].content[0].text == f"Recorded: {ADDRESS} passed"
+
+    async def run():
+        async def deliver(address, msg):
+            ctx = SimpleNamespace(session="current", send=AsyncMock())
+            if address == chat.BENCHMARK:
+                if during:
+                    await push()
+                await on_chat(ctx, address, chat_reply(benchmark_reply(buyer)))
+            else:
+                assert address == bought.MEMORY.address
+                await on_chat(ctx, address, chat_reply("ok"))
+            return SimpleNamespace(status="sent")
+
+        adapter = ChatCaller()
+        transport = SimpleNamespace(session="current", send=deliver)
+        monkeypatch.setattr(live, "purchases", bought.Purchases(adapter, lambda: transport))
+        ctx = SimpleNamespace(session="buyer", send=AsyncMock())
+        await on_chat(ctx, OTHER, chat_reply(ASK))
+        await on_chat(ctx, OTHER, chat_reply("test it"))
+        await on_chat(ctx, OTHER, chat_reply("test them"))
+        assert ctx.send.await_args.args[1].content[0].text == (
+            "Benchmark is still working on your last test."
+        )
+        await asyncio.wait_for(asyncio.gather(*adapter._tasks), timeout=2)
+        assert "Tested by Benchmark: passed" in ctx.send.await_args.args[1].content[0].text
+        if not during:
+            assert chat._reports[ADDRESS] == buyer
+            await push()
+        await asyncio.wait_for(asyncio.gather(*adapter._tasks), timeout=2)
+        assert chat._reports[ADDRESS] == owner
+        assert reports.load_reports()[0][ADDRESS] == owner
+
+    asyncio.run(run())
+
+
+def test_benchmark_limits(caller, monkeypatch):
+    studio()
+    now = 0
+    monkeypatch.setattr(bought, "monotonic", lambda: now)
+    caller.ask.side_effect = TimeoutError
+    for i in range(21):
+        exchange(caller, ASK, str(i))
+        answer = exchange(caller, "test it", str(i))
+    assert answer == ["Scout has reached 20 tests this hour. Please try again later."]
+    assert caller.ask.await_count == 20
+    now = 3600
+    assert len(exchange(caller, "test it", "20")) == 2
+
+
+def test_comparison(caller, monkeypatch):
+    third = bought.REDACTOR.address
+    rows = [
+        dict(listing(name, address), creator=name)
+        for name, address in (("Studio", ADDRESS), ("Reader", OTHER), ("Editor", third))
+    ]
+    market.save_json(chat.LISTINGS, {"fetched_at": STAMP, "listings": rows})
+    matches = [dict(row, score=3 - i, fit="fits", need=row["name"]) for i, row in enumerate(rows)]
+    monkeypatch.setattr(chat, "rank", AsyncMock(return_value=matches))
+    exchange(caller, "My project needs voice and captions")
+    failed = report(agent=OTHER, requested_by="buyer", passed=False)
+    failed["checks"][0].update(name="keeps_source_links", passed=False)
+    failed["checks"][1]["passed"] = None
+    passed = report(requested_by="buyer")
+    passed["checks"][0]["name"] = "replied_in_time"
+    caller.ask.return_value.text = benchmark_reply(failed, passed, untested=[third])
+    start, answer = exchange(caller, "test them")
+    assert start == "Asking Benchmark to test Studio, Reader, Editor. This takes up to two minutes."
+    assert caller.ask.await_args_list[0].args == (
+        chat.BENCHMARK,
+        json.dumps(
+            {
+                "test_request": {
+                    "agents": [ADDRESS, OTHER, third],
+                    "claim": "My project needs voice and captions",
+                    "check": "private-details",
+                }
+            }
+        ),
+    )
+    assert "Tested by Benchmark: failed. keeps_source_links" in answer
+    assert "| Agent | Price | Links | Privacy | On time | Result |" in answer
+    assert "| Studio | 15 | not run | passed | passed | passed |" in answer
+    assert "| Reader | 15 | failed | not run | not run | failed |" in answer
+    assert "Benchmark could not test: Editor" in answer
+    assert answer.endswith("I recommend Studio.")
+    assert chat._reports == {ADDRESS: passed}
+    assert caller.ask.await_count == 2
+
+
+def test_benchmark_targets_and_privacy():
+    from agents.scout import benchmark
+    from agents.scout.match import SCOUT
+
+    rows = [
+        dict(listing(str(i), address), passed=None)
+        for i, address in enumerate([None, SCOUT, ADDRESS, ADDRESS, OTHER])
+    ]
+    assert benchmark.eligible(rows) == [rows[2], rows[4]]
+    tests = benchmark.BuyerTests(job="Keep source links " + "a" * 220)
+    body = json.loads(tests.payload([rows[2]]))["test_request"]
+    assert body["check"] == "privacy" and len(body["claim"]) == 200
+    tests.job = "Summarize"
+    tests.privacy = True
+    assert json.loads(tests.payload(rows))["test_request"]["check"] == "privacy"
+
+
+def test_late_truncated_results_never_publish_nested_failure(caller):
+    failed = report(requested_by="buyer", passed=False)
+    failed["checks"][0]["passed"] = False
+    text = '{"test_results": {"reports": [' + json.dumps(failed)
+    assert exchange(caller, text, chat.BENCHMARK) == []
+    caller.feed.assert_not_called()
+    assert not chat._reports and not reports.REPORTS.exists()
+
+
+def test_normal_answer_compares_reported_picks(monkeypatch):
+    rows = [listing("Studio", ADDRESS), dict(listing("Editor", OTHER), creator="Joe")]
+    market.save_json(chat.LISTINGS, {"fetched_at": STAMP, "listings": rows})
+
+    async def rank(job, listings, project, cap):
+        return [dict(row, score=1, fit="fits", need=row["name"]) for row in listings]
+
+    monkeypatch.setattr(chat, "rank", rank)
+    send(json.dumps(report(requested_by="owner")))
+    job = "My project needs voice and captions"
+    assert "| Agent |" not in chat.handle(job)
+    send(json.dumps(report(agent=OTHER, requested_by="buyer")))
+    answer = chat.handle(job)
+    assert answer.index("Tested by Benchmark") < answer.index("| Agent |")
+    assert "| Studio | 15 | not run | passed | not run | passed |" in answer
+    assert "| Editor | 15 | not run | passed | not run | passed |" in answer
+
+
+def test_comparison_keeps_pick_order_even_if_benchmark_reverses_reports():
+    from agents.scout import benchmark
+
+    picks = [listing("Studio", ADDRESS), listing("Editor", OTHER)]
+    reply = benchmark_reply(report(agent=OTHER, requested_by="buyer"), report(requested_by="buyer"))
+    answer = benchmark.summary(picks, benchmark.decode(reply, picks))
+    assert answer.index("**Studio**") < answer.index("**Editor**")
+    assert answer.endswith("I recommend Studio.")
+
+
+def test_all_untested(caller):
+    studio()
+    exchange(caller, ASK)
+    caller.ask.return_value.text = benchmark_reply(untested=[ADDRESS])
+    assert exchange(caller, "test it")[1] == (
+        "Benchmark could not test: Studio\n\nNone of these passed. I would not buy them."
+    )
+    assert not chat._reports and not reports.REPORTS.exists()

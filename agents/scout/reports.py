@@ -11,7 +11,7 @@ REPORTS = Path("out/scout/reports")
 KEYS = {"agent", "claim", "passed", "checks", "fix_first"}
 
 
-def extract(text: str) -> dict | None:
+def extract(text: str, *, keys=KEYS) -> dict | None:
     """Allow prose and Markdown fences around a single report."""
     decoder = json.JSONDecoder()
     report = None
@@ -22,7 +22,7 @@ def extract(text: str) -> dict | None:
         except json.JSONDecodeError:
             offset = start + 1
             continue
-        if KEYS <= obj.keys():
+        if keys <= obj.keys():
             if report is not None:
                 raise ValueError("Expected only one report")
             report = obj

@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 from agents.common import chat_reply
 
-from . import reports
+from . import benchmark, chat, reports
 from .core import private_of
 from .match import BENCHMARK, mentions
 
@@ -77,10 +77,19 @@ class Purchases:
         self.context_factory = context_factory
         self.tries = deque()
         self.locks = {a.address: asyncio.Lock() for a in AGENTS}
+        self.locks[BENCHMARK] = asyncio.Lock()
         self.sessions = {}
+        self.tests = deque()
+        self.testing = set()
         self.logged = (reports.REPORTS / "memory" / "sent").is_file()
 
     def feed(self, sender, msg, session):
+        # Benchmark also pushes standalone reports, even after the adapter has called it.
+        if sender == BENCHMARK:
+            if not any("test_results" in getattr(c, "text", "") for c in msg.content):
+                return False
+            if sender not in self.sessions or self.sessions[sender] != session:
+                return False
         # The adapter matches by address alone. Never deliver a stale reply to another buyer.
         if sender in self.locks and self.sessions.get(sender) != session:
             return True
@@ -90,17 +99,15 @@ class Purchases:
             logger.warning("Marketplace reply routing failed")
             return sender in self.locks
 
-    async def ask(self, agent, text, timeout):
+    async def ask(self, address, text, timeout):
         # Include time waiting behind another call and transport time in the deadline.
-        async with asyncio.timeout(timeout), self.locks[agent.address]:
+        async with asyncio.timeout(timeout), self.locks[address]:
             ctx = self.context_factory()
-            self.sessions[agent.address] = ctx.session
+            self.sessions[address] = ctx.session
             try:
-                return await self.caller.ask(
-                    agent.address, text, timeout=timeout, retries=0, ctx=ctx
-                )
+                return await self.caller.ask(address, text, timeout=timeout, retries=0, ctx=ctx)
             finally:
-                del self.sessions[agent.address]
+                del self.sessions[address]
 
     def spawn(self, flow):
         try:
@@ -112,6 +119,14 @@ class Purchases:
             return False
 
     async def handle(self, ctx, sender, text):
+        tests = chat.buyer_tests(sender)
+        if tests and self.caller:
+            selected = tests.select(text, chat._short_name)
+            tests.offered = False
+            if selected:
+                await self.start_test(ctx, sender, tests, selected)
+                return True
+            tests.picks = []
         if text.casefold().rstrip("?! .") in ("what can you try", "what did your team buy"):
             await ctx.send(sender, chat_reply(MENU))
             return True
@@ -146,10 +161,65 @@ class Purchases:
         await ctx.send(sender, chat_reply(answer))
         return True
 
+    async def start_test(self, ctx, sender, tests, selected):
+        now = monotonic()
+        while self.tests and now - self.tests[0][0] >= 3600:
+            self.tests.popleft()
+        picks = benchmark.eligible(
+            [p for p in selected if (chat._reports.get(p["agent"]) or {}).get("passed") is not True]
+        )
+        if sender in self.testing:
+            answer = "Benchmark is still working on your last test."
+        elif any(user == sender and now - at < 120 for at, user in self.tests):
+            answer = "Please wait a couple of minutes between tests."
+        elif not picks:
+            answer = "There are no untested agents with an address in those picks."
+        elif len(self.tests) >= 20:
+            answer = "Scout has reached 20 tests this hour. Please try again later."
+        else:
+            payload = tests.payload(picks)
+            self.tests.append((now, sender))
+            self.testing.add(sender)
+            names = ", ".join(p["name"] for p in picks)
+            answer = f"Asking Benchmark to test {names}. This takes up to two minutes."
+            try:
+                await ctx.send(sender, chat_reply(answer))
+                if self.spawn(self.run_test(ctx, sender, tests, picks, payload)):
+                    return
+            except Exception:  # noqa: BLE001
+                logger.warning("Could not announce Benchmark test")
+            self.testing.discard(sender)
+            answer = benchmark.TIMEOUT
+        await ctx.send(sender, chat_reply(answer))
+
+    async def run_test(self, ctx, sender, tests, picks, payload):
+        answer = benchmark.TIMEOUT
+        try:
+            result = await self.ask(BENCHMARK, payload, 100)
+            if result.ok and result.text:
+                found = benchmark.decode(result.text, picks)
+                for address, report in found.items():
+                    if report["passed"]:
+                        tests.failures.pop(address, None)
+                        await chat._record(json.dumps(report), BENCHMARK, self)
+                    else:
+                        tests.failures[address] = report
+                answer = benchmark.summary(picks, found)
+        except Exception:  # noqa: BLE001
+            logger.warning("Benchmark test did not finish")
+        finally:
+            self.testing.discard(sender)
+        try:
+            # A result can arrive after a new shopping answer and interrupt its offer.
+            tests.offered = False
+            await ctx.send(sender, chat_reply(answer))
+        except Exception:  # noqa: BLE001
+            logger.warning("Could not deliver Benchmark result")
+
     async def trial(self, ctx, sender, agent, prompt):
         answer = f"{agent.name} did not answer in time."
         try:
-            result = await self.ask(agent, "summary" if agent == MEMORY else prompt, 30)
+            result = await self.ask(agent.address, "summary" if agent == MEMORY else prompt, 30)
             if result.ok and result.text:
                 answer = f"{result.text[:1500].strip()}\n\n{agent.name} replied in {result.seconds:g} seconds. {CREDIT}"
         except Exception:  # noqa: BLE001
@@ -175,7 +245,7 @@ class Purchases:
                 f"{datetime.now(UTC):%Y-%m-%d %H:%M UTC}: {verdict}. "
                 f"Private-details check: {privacy}. Source: Scout verification log."
             )
-            result = await self.ask(MEMORY, text, 20)
+            result = await self.ask(MEMORY.address, text, 20)
             if not result.ok:
                 logger.warning("Memory Store did not answer")
                 return

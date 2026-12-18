@@ -12,7 +12,7 @@ from http.client import HTTPException
 from pathlib import Path
 from time import monotonic
 
-from . import github, market, reports
+from . import benchmark, github, market, reports
 from .catalog import CATALOG, load_catalog
 from .core import build_plan, private_of
 from .market import LISTINGS, save_json
@@ -58,7 +58,7 @@ HELP = (
 )
 APOLOGY = "Sorry, that request failed. Please try again."
 _previous: Request | None = None
-_sessions: dict[str, tuple[float, Request]] = {}
+_sessions: dict[str, tuple[float, Request, benchmark.BuyerTests]] = {}
 MEMORY_TTL = 2 * 60 * 60
 _snapshot: dict | None = None
 _reports: dict[str, dict] = {}
@@ -147,6 +147,9 @@ def _save_plan(plan, session):
 
 async def _record(text, sender, purchases=None):
     try:
+        # Never salvage a nested report from a truncated late buyer response.
+        if sender == BENCHMARK and re.search(r'"test_results"\s*:', text):
+            return None
         report = reports.extract(text)
         if report is None:
             return None
@@ -205,15 +208,16 @@ def _badge(passed, report=None):
     return "Verified by Benchmark" if owner else "Tested by Benchmark"
 
 
-def _details(row, answered):
+def _details(row, answered, failure=None):
     passed = (row.get("report_data") or {}).get("passed")
     # Same words for untested and failed: Scout never shows a fail by name.
     status = {False: NO_BADGE, None: NO_BADGE}
     status[True] = _badge(True, row.get("report_data"))
+    label = benchmark.verdict(failure) if failure else status[passed]
     blocks = [
         (
             f"**{_short_name(row['name'])}**{team_label(row)} by {row['creator']}, "
-            f"{_credits(row['price'])}. {status[passed]}."
+            f"{_credits(row['price'])}. {label}."
         ),
         f"The listing says: {listing_claim(row)}",
     ]
@@ -222,20 +226,22 @@ def _details(row, answered):
     return "\n\n".join(blocks)
 
 
-def _proof_offer(listings, picks):
+def _proof_offer(listings, picks, enabled):
     if not any(c["passed"] is None for c in picks):
         return None
-    benchmark = next((row for row in listings if mentions(row, BENCHMARK)), None)
-    if benchmark and any(c["name"] == benchmark["name"] for c in picks):
+    tester = next((row for row in listings if mentions(row, BENCHMARK)), None)
+    if tester and any(c["name"] == tester["name"] for c in picks):
         return None
-    price = f", {_credits(benchmark['price'])}" if benchmark else ""
+    if enabled and benchmark.eligible(picks):
+        return benchmark.OFFER
+    price = f", {_credits(tester['price'])}" if tester else ""
     return (
         f"Want proof before you buy? Benchmark (from Scout's team{price}) "
         f"tests any agent: {BENCHMARK}"
     )
 
 
-def _reply(request, plan, listings, fetched, skipped, *, general=False):
+def _reply(request, plan, listings, fetched, skipped, *, general=False, tests=None):
     candidates = {c["name"]: c for c in plan["candidates"]}
     names = plan["shopping_list"] if request.project else list(candidates)[:1]
     picks = [candidates[name] for name in names]
@@ -251,20 +257,36 @@ def _reply(request, plan, listings, fetched, skipped, *, general=False):
             else f"I recommend these {len(picks)} listings"
         )
         blocks.append(f"{intro}. {summary}")
-    labels = {(row["name"], row["creator"]): team_label(row) for row in listings}
+    by_listing = {(row["name"], row["creator"], row["agent"]): row for row in listings}
+    tested = []
     for c in picks:
         badge = _badge(c["passed"], _reports.get(c.get("agent") or "")) or NO_BADGE
         name = _short_name(c["name"])
-        label = labels[c["name"], c["creator"]]
+        listing = by_listing[c["name"], c["creator"], c["agent"]]
+        label = team_label(listing)
+        if report := listing.get("report_data"):
+            tested.append((c, report))
         creator = " ".join(c["creator"].split())[:35]
         fit = " ".join(c["fit"].split())[:115]
         fit = fit[:1].upper() + fit[1:]
         if not fit.endswith((".", "!", "?", "…")):
             fit += "."
         blocks.append(f"- **{name}**{label} by {creator}, {_credits(c['price'])}. {badge}. {fit}")
+    if len(tested) >= 2:
+        blocks.append(benchmark.comparison(tested))
+    if tests is not None:
+        tests.picks = picks
+        tests.job = request.job
+        tests.privacy = request.require_privacy
     proof_jobs = request.proof_jobs
     job = " ".join(request.job.casefold().split()).strip(" .!?")
-    if len(proof_jobs) < 2 and job not in proof_jobs and (offer := _proof_offer(listings, picks)):
+    if (
+        len(proof_jobs) < 2
+        and job not in proof_jobs
+        and (offer := _proof_offer(listings, picks, tests is not None))
+    ):
+        if tests is not None:
+            tests.offered = offer == benchmark.OFFER
         blocks.append(offer)
         proof_jobs += (job,)
     reasons = plan["reason"].splitlines()
@@ -297,20 +319,32 @@ def _reply(request, plan, listings, fetched, skipped, *, general=False):
     return "\n\n".join([*blocks, source]), proof_jobs
 
 
-def _remember(sender, request):
+def buyer_tests(sender):
+    session = _sessions.get(sender)
+    if session and monotonic() - session[0] < MEMORY_TTL:
+        return session[2]
+    return None
+
+
+def _remember(sender, request, tests=None):
     global _previous
     if sender is None:
         _previous = request
     else:
+        tests = tests or buyer_tests(sender) or benchmark.BuyerTests()
         _sessions.pop(sender, None)
         if len(_sessions) >= 512:
             _sessions.pop(next(iter(_sessions)))
-        _sessions[sender] = (monotonic(), request)
+        _sessions[sender] = (monotonic(), request, tests)
 
 
 async def respond(text: str, session: tuple | None = None, *, purchases=None) -> str | None:
     sender = session[0] if session else None
     try:
+        tests = buyer_tests(sender)
+        if tests:
+            tests.picks = []
+            tests.offered = False
         if not isinstance(text, str):
             return None if sender == BENCHMARK else APOLOGY
         if sender == BENCHMARK and "{" in text:
@@ -356,7 +390,8 @@ async def respond(text: str, session: tuple | None = None, *, purchases=None) ->
             ordinary = is_need(name)
             if row and (not ordinary or mentions(row, BENCHMARK)):
                 _remember(sender, replace(previous or Request("", None, False), answered=True))
-                return _details(row, answered)
+                failure = tests.failures.get(row["agent"]) if tests else None
+                return _details(row, answered, failure)
             if not ordinary:
                 missing = f"I can't find a listing called {name} on the marketplace.\n\n"
                 text = rest
@@ -417,8 +452,14 @@ async def respond(text: str, session: tuple | None = None, *, purchases=None) ->
             request.job, request.cap, request.require_privacy, matches, project=request.project
         )
         await asyncio.to_thread(_save_plan, plan, session)
-        answer, proof_jobs = _reply(request, plan, listings, fetched, skipped, general=general)
-        _remember(sender, replace(pending, answered=True, proof_jobs=proof_jobs))
+        if sender and getattr(purchases, "caller", None):
+            tests = tests or benchmark.BuyerTests()
+        else:
+            tests = None
+        answer, proof_jobs = _reply(
+            request, plan, listings, fetched, skipped, general=general, tests=tests
+        )
+        _remember(sender, replace(pending, answered=True, proof_jobs=proof_jobs), tests)
         return missing + answer
     except Exception:
         logging.getLogger(__name__).exception("Scout request failed")
