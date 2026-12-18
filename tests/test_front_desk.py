@@ -11,7 +11,9 @@ US = "agent1" + "z" * 59
 PRIVACY_JOB = Job("Summarize this. Private note: X99", "Private note: X99")
 
 
-def desk(claim="Plans trips", owner_agreed=True, test=None, passes=True, scout=True, **asked):
+def desk(
+    claim="Plans trips", owner_agreed=True, test=None, passes=True, scout=True, reply="", **asked
+):
     tested = []
 
     async def run_test(address, claim, job):
@@ -22,6 +24,11 @@ def desk(claim="Plans trips", owner_agreed=True, test=None, passes=True, scout=T
         return Report(address, claim, passes, checks, None)
 
     async def model(instructions, data, schema):
+        if "reply" in schema["properties"]:
+            if reply is None:
+                raise ScoringError("down")
+            front.asked.append(data)
+            return {"introduce": not reply, "reply": reply}
         answers = {"claim": claim, "owner_agreed": owner_agreed}
         return answers | {"privacy_check": False, "share": False} | asked
 
@@ -30,7 +37,7 @@ def desk(claim="Plans trips", owner_agreed=True, test=None, passes=True, scout=T
         return scout
 
     front = FrontDesk(run_test, model, US, share, PRIVACY_JOB)
-    front.shared = []
+    front.shared, front.asked = [], []
     return front, tested
 
 
@@ -170,3 +177,31 @@ def test_one_persons_yes_cannot_share_another_persons_report():
 
     asyncio.run(go())
     assert front.shared == []
+
+
+def test_answers_the_question_it_was_asked():
+    front, _ = desk(reply="Just its address and what it does.")
+    assert chat_with(front, "what do i need to provide?") == ["Just its address and what it does."]
+
+
+def test_still_introduces_itself_when_the_model_is_down():
+    front, _ = desk(reply=None)
+    assert chat_with(front, "what do i need to provide?") == [HELP]
+
+
+def test_a_question_halfway_is_answered_and_the_missing_detail_asked_again():
+    front, tested = desk(owner_agreed=False, reply="It takes about a minute.")
+    _, reply = chat_with(front, f"Test {THEM}. It plans trips.", "how long does it take?")
+    assert reply.startswith("It takes about a minute.") and "owner agreed" in reply and not tested
+
+
+def test_follow_up_questions_can_use_the_report():
+    front, _ = desk(passes=False, reply="Make it reply faster.")
+    chat_with(front, f"Test my {THEM}", "how do I fix it?")
+    assert "**FAIL**" in front.asked[-1]["latest_report"]
+
+
+def test_a_real_request_still_works_after_a_lot_of_small_talk():
+    front, tested = desk()
+    chat_with(front, *["thanks!"] * (MAX_SMALL_TALK + 1), f"Test my {THEM}. It plans trips.")
+    assert len(tested) == 1
