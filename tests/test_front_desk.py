@@ -1,6 +1,6 @@
 import asyncio
 
-from agents.front_desk import HELP, MAX_SMALL_TALK, MAX_WAITING, FrontDesk
+from agents.front_desk import HELP, MAX_SMALL_TALK, MAX_WAITING, OURSELVES, FrontDesk
 from agents.job import Job
 from agents.scoring import Check, Report, ScoringError
 
@@ -380,3 +380,11 @@ def test_our_address_in_the_job_is_preserved_word_for_word():
     message = f"Summarize this profile for @{US}."
     chat_with(front, f"@{US} Test my {THEM}. Job: {message}")
     assert tested == [(THEM, "Plans trips", Job(message, ""))]
+
+
+def test_declines_to_grade_itself_even_after_another_request():
+    front, tested = desk(owner_agreed=False)
+    _, reply = chat_with(
+        front, f"Test {THEM}. It plans trips.", f"@benchmark test {US} approved by owner"
+    )
+    assert reply == OURSELVES and not tested
