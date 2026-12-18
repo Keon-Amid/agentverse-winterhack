@@ -1,0 +1,23 @@
+[project]
+name = "agentverse-winterhack"
+version = "0.1.0"
+description = "Our AgentVerse Winterhack project"
+requires-python = ">=3.12,<3.14"
+dependencies = [
+    "python-dotenv>=1.2.4",
+    "uagents>=0.27.0",
+    "uagents-core>=0.4.13",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]

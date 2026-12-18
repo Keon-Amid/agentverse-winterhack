@@ -1,0 +1,20 @@
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+node_modules/
+dist/
+.DS_Store
+# uAgents writes local state files named after the agent
+agent1*_data.json
+*_data.json
+private_keys.json
+# personal Claude / team-kit files
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/

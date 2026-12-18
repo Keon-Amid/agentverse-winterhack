@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Must pass on main at all times.
+set -euo pipefail
+cd "$(dirname "$0")"
+uv run ruff check .
+uv run pytest -q
