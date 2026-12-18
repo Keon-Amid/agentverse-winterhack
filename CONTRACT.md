@@ -20,6 +20,7 @@ An owner is responsible for an area: they can explain it, they review edits to i
 
 | Path | Owner | What it does |
 |---|---|---|
+| `agents/tester.py` | alistair | Messages an agent like a customer would, then reports what broke and what to fix first |
 | `src/<area>/` | <name> | |
 | `src/<area>/` | <name> | |
 | `src/<area>/` | <name> | |
