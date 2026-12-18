@@ -46,11 +46,11 @@ async def say(front, text, chat="a"):
     return answer if answer is None or isinstance(answer, str) else [p async for p in answer]
 
 
-def test_a_complete_request_gets_progress_then_the_report():
+def test_a_complete_request_gets_the_report():
     front, tested = desk()
     pieces = asyncio.run(say(front, f"@{US} test my agent {THEM}. It plans trips."))
     assert tested == [(THEM, "Plans trips", None)]
-    assert pieces[0].startswith("On it") and "**PASS**" in pieces[1]
+    assert "**PASS**" in pieces[0]
 
 
 def test_without_an_address_it_explains_itself():
@@ -87,7 +87,7 @@ def test_runs_one_test_at_a_time():
         front, _ = desk(test=test)
         return await asyncio.gather(*(say(front, f"test my {THEM}", chat=c) for c in "abc"))
 
-    assert all("**PASS**" in pieces[1] for pieces in asyncio.run(go())) and most == 1
+    assert all("**PASS**" in pieces[0] for pieces in asyncio.run(go())) and most == 1
 
 
 def test_a_failed_test_gives_no_verdict_and_the_chat_still_works():
@@ -99,7 +99,7 @@ def test_a_failed_test_gives_no_verdict_and_the_chat_still_works():
         return [await say(front, f"test my {THEM}") for _ in range(2)]
 
     for pieces in asyncio.run(go()):
-        assert "no verdict" in pieces[1] and "PASS" not in pieces[1]
+        assert "no verdict" in pieces[0] and "PASS" not in pieces[0]
 
 
 JOB = """Summarize this. Keep https://example.org/a
@@ -112,7 +112,7 @@ def test_compares_several_agents_on_the_same_job_word_for_word():
     front, tested = desk()
     request = f"Test {THEM} and {other}. They summarize. The owners agreed.\nJob: {JOB}"
     pieces = asyncio.run(say(front, request))
-    assert [address for address, _, _ in tested] == [THEM, other] and len(pieces) == 4
+    assert [address for address, _, _ in tested] == [THEM, other] and len(pieces) == 3
     assert {job.message for _, _, job in tested} == {JOB}
     assert {job.private_note for _, _, job in tested} == {"Private note: code BLUE-42"}
 

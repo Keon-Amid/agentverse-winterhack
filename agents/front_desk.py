@@ -160,11 +160,6 @@ class FrontDesk:
     ) -> AsyncIterator[str]:
         passed, said = [], []
         try:
-            waiting = " after the test ahead of you" if self._one_at_a_time.locked() else ""
-            yield (
-                f"On it{waiting}. {_plan(len(addresses), job)} "
-                "This usually takes about a minute.\n\n"
-            )
             async with self._one_at_a_time:
                 for number, address in enumerate(addresses):
                     report = await self._run_test(address, claim, job)
@@ -224,15 +219,6 @@ def _job(history: list[dict]) -> Job | None:
             note = PRIVATE_NOTE.search(message)
             return Job(message, note[1].strip() if note else "")
     return None
-
-
-def _plan(agents: int, job: Job | None) -> str:
-    if job is None:
-        return "I'll send your agent 3 messages and judge the answers."
-    who = {1: "your agent this job", 2: "both agents the same job"}
-    return (
-        f"I'll give {who.get(agents, f'all {agents} agents the same job')} and judge the results."
-    )
 
 
 def _offer(passed: list[Report]) -> str:

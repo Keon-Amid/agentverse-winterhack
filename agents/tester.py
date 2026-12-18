@@ -149,11 +149,10 @@ def serve():
         if isinstance(answer, str):
             await ctx.send(sender, chat_reply(answer))
         elif answer is not None:
-            # Messages sent close together can arrive in any order, so the start and end markers
-            # travel with the text instead of as messages of their own.
+            # ASI:One can show the messages of one reply in any order, so all the text goes in one.
+            # The start marker alone keeps the chat waiting while the test runs.
             stream = uuid4()
-            progress = await anext(answer)
-            await ctx.send(sender, ChatMessage([StartStreamContent(stream), TextContent(progress)]))
+            await ctx.send(sender, ChatMessage([StartStreamContent(stream)]))
             report = "".join([piece async for piece in answer])
             await ctx.send(sender, ChatMessage([TextContent(report), EndStreamContent(stream)]))
 
