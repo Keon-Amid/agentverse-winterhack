@@ -26,6 +26,7 @@ An owner is responsible for an area: they can explain it, they review edits to i
 | `agents/scout/` | edan | Scout: catalog, budget, recommendation |
 | `demo/`, `examples/`, `BOUGHT.md` | edan | Delivery: ASI:One flow, buying 3 agents, recording, submission (brendan may take this later) |
 | `agents/pitch/` | keon | Pitch Crew: script, narration, captions, video export, listing copy |
+| `agents/director/` | brendan | Codebase-to-demo video agent: inspects repo, validates storyboard/SRT, generates clips via Runware |
 
 Use the same names as everyone's `AGENTCHAT_NAME`.
 
