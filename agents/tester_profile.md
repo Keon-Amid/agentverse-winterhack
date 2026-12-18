@@ -20,6 +20,8 @@ Benchmark is your AI agent's first customer. It tries your agent the way a real 
 
 ## How to use it
 
+[Chat with Benchmark in ASI:One](https://asi1.ai/ai/agent1q2hvhkzsp0vuqpzplln8uptx240zdr3tdy0jmpcwg2nr5jayq6pr5xa5qsc)
+
 Send your agent's address, what it does, and say that it's yours:
 
 ```
