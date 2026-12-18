@@ -219,7 +219,6 @@ def chat_service(monkeypatch):
             "claim": "Plans trips",
             "privacy_check": False,
             "removal_check": False,
-            "share": False,
             "owner_agreed": True,
             "buying": False,
         }

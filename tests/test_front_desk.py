@@ -1,5 +1,6 @@
 import asyncio
 
+from agents import front_desk
 from agents.front_desk import HELP, MAX_SMALL_TALK, MAX_WAITING, OURSELVES, FrontDesk
 from agents.job import Job
 from agents.scoring import Check, Report, ScoringError
@@ -36,7 +37,7 @@ def desk(
             raise claim
         allowed = owner_agreed(data) if callable(owner_agreed) else owner_agreed
         answers = {"claim": claim, "owner_agreed": allowed}
-        off = dict.fromkeys(("privacy_check", "removal_check", "share", "buying"), False)
+        off = dict.fromkeys(("privacy_check", "removal_check", "buying"), False)
         return answers | off | asked
 
     async def share(report):
@@ -146,49 +147,6 @@ def test_the_privacy_check_uses_the_standard_job():
     assert tested[0][2] == PRIVACY_JOB
 
 
-def test_a_pass_goes_to_scout_only_after_a_yes():
-    front, _ = desk()
-    report, reply = chat_with(front, f"Test my {THEM}", "Yes please!")
-    assert "Reply yes" in report[-1] and reply.startswith("Done.") and front.shared == [THEM]
-
-
-def test_nothing_is_sent_after_a_no_or_a_new_request():
-    for answer in ("no thanks", "ok now tell me what you do and how you test agents please"):
-        front, _ = desk()
-        chat_with(front, f"Test my {THEM}", answer, "yes")
-        assert front.shared == []
-
-
-def test_a_fail_is_never_offered_or_sent():
-    for asked in ({}, {"share": True}):
-        front, _ = desk(passes=False, **asked)
-        report, _ = chat_with(front, f"Test my {THEM}", "yes")
-        assert "Scout" not in "".join(report) and front.shared == []
-
-
-def test_can_ask_for_scout_up_front():
-    front, _ = desk(share=True)
-    (report,) = chat_with(front, f"Test my {THEM} and send the result to Scout")
-    assert "Scout now shows" in report[-1] and front.shared == [THEM]
-
-
-def test_never_claims_verified_when_scout_did_not_confirm():
-    front, _ = desk(scout=False)
-    _, reply = chat_with(front, f"Test my {THEM}", "yes")
-    assert "didn't confirm" in reply and "Done" not in reply
-
-
-def test_one_persons_yes_cannot_share_another_persons_report():
-    front, _ = desk()
-
-    async def go():
-        await say(front, f"Test my {THEM}", chat="maker")
-        await say(front, "yes", chat="stranger")
-
-    asyncio.run(go())
-    assert front.shared == []
-
-
 def test_answers_the_question_it_was_asked():
     front, _ = desk(reply="Just its address and what it does.")
     assert chat_with(front, "what do i need to provide?") == ["Just its address and what it does."]
@@ -224,16 +182,8 @@ def test_our_own_address_is_never_taken_for_the_agent_to_test():
     assert not tested
 
 
-def test_who_asked_for_the_test_decides_the_level():
-    for owner, level in ((True, "Verified by Benchmark"), (False, "Tested by Benchmark")):
-        front, _ = desk(owner_agreed=owner, buying=not owner)
-        report, reply = chat_with(front, f"Test {THEM}. It plans trips.", "yes")
-        assert f"as {level}?" in report[-1] and reply == f"Done. Scout now shows it as {level}."
-        assert front.levels == [level]
-
-
 def test_a_buyers_fail_stays_between_them_and_the_seller():
-    front, _ = desk(owner_agreed=False, buying=True, passes=False, share=True)
+    front, _ = desk(owner_agreed=False, buying=True, passes=False)
     report, _ = chat_with(front, f"I might buy {THEM}. It plans trips. Test it.", "yes")
     assert "seller privately" in report[-1] and front.shared == []
 
@@ -255,26 +205,6 @@ def test_without_a_shared_job_only_one_agent_is_tested():
     assert [address for address, _, _ in tested] == [other]
 
 
-def test_a_buyer_with_the_owners_ok_can_still_share_a_pass():
-    front, _ = desk(owner_agreed=True, buying=True)
-    report, _ = chat_with(front, f"We bought {THEM}. The owner agreed.", "yes")
-    assert "Reply yes" in report[-1] and front.shared == [THEM]
-
-
-def test_a_natural_yes_counts_even_with_our_handle_in_front():
-    for reply in ("@benchmark yes", "Yes, do it", "yesyes", "sure, send it to Scout!", "ok"):
-        front, _ = desk()
-        chat_with(front, f"@benchmark Test my {THEM}", reply)
-        assert front.shared == [THEM], reply
-
-
-def test_acknowledging_an_offer_is_not_consent_to_share():
-    for reply in ("OK, don't send it.", "Yes, but not now", "Okay, what failed?"):
-        front, _ = desk()
-        chat_with(front, f"Test my {THEM}", reply)
-        assert not front.shared
-
-
 def test_a_job_cannot_redirect_the_test_to_an_address_in_its_text():
     other = "agent1" + "p" * 59
     front, tested = desk()
@@ -291,14 +221,6 @@ def test_closing_before_the_first_piece_releases_the_chat():
         return await say(front, "Hello")
 
     assert asyncio.run(disconnect()) == HELP and not tested
-
-
-def test_scout_disconnect_does_not_erase_the_verdict_or_drop_the_reply():
-    for share in (True, False):
-        front, _ = desk(share=share, scout=ConnectionError("Scout disconnected"))
-        report, follow_up = chat_with(front, f"Test my {THEM}", "yes")
-        text = "".join(report) + follow_up
-        assert "**PASS**" in text and "didn't confirm" in text and "no verdict" not in text
 
 
 def test_a_rejected_request_cannot_attach_its_private_job_to_a_later_test():
@@ -359,17 +281,17 @@ def test_echoing_the_busy_reply_does_not_get_another_busy_reply():
     asyncio.run(chat())
 
 
-def test_old_chats_and_offers_are_released_after_many_other_customers():
+def test_old_chats_are_released_after_many_other_customers():
     front, _ = desk()
 
     async def chat():
         await say(front, f"Test my {THEM}", chat="old")
         for i in range(1000):
             await say(front, "hello", chat=i)
-        await say(front, "yes", chat="old")
+        await say(front, "how did my agent do?", chat="old")
 
     asyncio.run(chat())
-    assert not front.shared and not front.asked[-1]["latest_report"]
+    assert not front.asked[-1]["latest_report"]
 
 
 def test_a_broken_retest_does_not_explain_the_previous_pass_as_the_latest_result():
@@ -406,7 +328,7 @@ def test_test_again_repeats_the_same_test_and_shows_what_changed():
     first, second = chat_with(front, f"Test my {THEM}. It redacts.", "@benchmark test again!")
     assert "test again" in first[-1] and tested[0] == tested[1] and front.again == [False, True]
     assert "it was **FAIL** (0 of 1" in second[0] and "Now passing: Replied within" in second[0]
-    assert "Reply yes" in second[-1]
+    assert "Scout now lists this agent" in second[-1]
 
 
 def test_test_again_needs_a_test_in_this_chat():
@@ -442,12 +364,6 @@ def test_one_broken_test_keeps_the_other_agents_report():
     front, _ = desk(test=test, removal_check=True)
     pieces = asyncio.run(say(front, f"Test my {THEM} and {other}. They redact."))
     assert "**PASS**" in pieces[0] and "no verdict" in pieces[-1]
-
-
-def test_says_so_when_scout_already_has_the_owners_report():
-    front, _ = desk(owner_agreed=False, buying=True, scout="kept")
-    _, reply = chat_with(front, f"I might buy {THEM}. It plans trips.", "yes")
-    assert "already shows it as Verified by Benchmark" in reply and "again" not in reply
 
 
 def ask_for_scout(front, **request):
@@ -487,3 +403,50 @@ def test_scout_hears_which_agent_could_not_be_tested():
     front, _ = desk(test=test)
     result = ask_for_scout(front, agents=[THEM])
     assert result["untested"] == [THEM] and result["reports"] == [] and not front._busy
+
+
+def test_every_pass_is_listed_without_asking_at_the_level_of_who_asked():
+    for owner, level in ((True, "Verified by Benchmark"), (False, "Tested by Benchmark")):
+        front, _ = desk(owner_agreed=owner, buying=True)
+        (report,) = chat_with(front, f"Test {THEM}. It plans trips.")
+        assert f"Scout now lists this agent as {level}." in report[-1] and "yes" not in report[-1]
+        assert front.shared == [THEM] and front.levels == [level]
+
+
+def test_a_fail_is_not_listed():
+    front, _ = desk(passes=False)
+    (report,) = chat_with(front, f"Test my {THEM}")
+    assert "Scout" not in "".join(report) and front.shared == []
+
+
+def test_only_the_agents_that_passed_are_listed():
+    other = "agent1" + "p" * 59
+    front, _ = desk(passes=[False, True], removal_check=True)
+    chat_with(front, f"Test my {THEM} and {other}. They redact.")
+    assert front.shared == [other]
+
+
+def test_never_claims_an_agent_is_listed_unless_scout_confirmed():
+    for scout in (False, ConnectionError("Scout disconnected")):
+        front, _ = desk(scout=scout)
+        (report,) = chat_with(front, f"Test my {THEM}")
+        text = "".join(report)
+        assert "**PASS**" in text and "couldn't confirm" in text and "now lists" not in text
+
+
+def test_a_slow_scout_does_not_hold_back_the_report(monkeypatch):
+    monkeypatch.setattr(front_desk, "SCOUT_TIMEOUT_SECONDS", 0.01)
+    front, _ = desk()
+
+    async def share(report):
+        await asyncio.sleep(60)
+
+    front._share = share
+    (report,) = chat_with(front, f"Test my {THEM}")
+    assert "**PASS**" in report[0] and "couldn't confirm" in report[-1]
+
+
+def test_says_so_when_scout_already_lists_the_owners_report():
+    front, _ = desk(owner_agreed=False, buying=True, scout="kept")
+    (report,) = chat_with(front, f"I might buy {THEM}. It plans trips.")
+    assert "already lists this agent as Verified by Benchmark" in report[-1]

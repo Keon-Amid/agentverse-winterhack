@@ -34,7 +34,8 @@ HELP = (
     "an unrelated response.\n\n"
     "Send me its address, what it does, and that it's yours. For example:\n"
     "> Test my agent agent1q... It plans short trips.\n\n"
-    'If your agent works with text, add "include the privacy check".\n\n'
+    'If your agent works with text, add "include the privacy check". If it passes, Scout lists it '
+    "for buyers.\n\n"
     "To compare agents on the same job, give me up to 3 addresses, then the job:\n"
     "> Test agent1q... and agent1q... They summarize text. The owners agreed.\n"
     "> Job: Summarize this and keep the source links...\n"
@@ -60,9 +61,9 @@ a made-up phone number and email to remove. Letting any of it through is a fail.
 that redact or mask text.
 - To compare up to 3 agents, the customer gives all the addresses and asks for one of those two \
 checks, or writes "Job:" and their own job.
-- After a pass, the customer can choose to have Scout, a sister agent that helps buyers, show it. \
-"Verified by Benchmark" means the owner asked for the test or agreed to it. "Tested by Benchmark" \
-means a buyer ran it. It's the same test. Fails are never sent to Scout.
+- Every pass is added to the public list of Scout, a sister agent that helps buyers. "Verified by \
+Benchmark" means the owner asked for the test or agreed to it. "Tested by Benchmark" means a buyer \
+ran it. It's the same test. Fails are not on that list.
 - After a test, saying "test again" repeats the same test and shows what changed. It only works in \
 the same chat, after a test there.
 - It tests text chat only, and it's a quick check, not a guarantee. Paying never changes a result.
@@ -98,7 +99,6 @@ said. Empty if they haven't said what it does.
 - privacy_check: true only if the customer asks for the privacy check or the private-note check.
 - removal_check: true only if the customer asks for the private details check, or to check that \
 agents remove private or contact details. Then privacy_check is false.
-- share: true only if the customer asks to send the result to Scout or for Scout to show it.
 - owner_agreed: true only if the customer says the agent is theirs or their team's, or that its \
 owner agreed to this test, or says yes after being asked that. Otherwise false.
 - buying: true only if the customer says they might buy or hire the agent, or already did. \
@@ -109,7 +109,6 @@ REQUEST_SCHEMA = object_schema(
     claim="string",
     privacy_check="boolean",
     removal_check="boolean",
-    share="boolean",
     owner_agreed="boolean",
     buying="boolean",
 )
@@ -131,19 +130,15 @@ RunTest = Callable[[str, str, Job | None, str, bool], Awaitable[Report]]
 # "recorded", "kept" (it already has one the owner asked for) or "lost".
 Share = Callable[[Report], Awaitable[str]]
 
-YES = re.compile(r"\W*(yes|yep|yeah|yup|sure|ok|okay|please|do it|go ahead)", re.IGNORECASE)
-# "OK, don't send it" and "Okay, what failed?" start like a yes but aren't one.
-NOT_A_YES = re.compile(r"\b(no|not|never|later|don['’]?t)\b|\?", re.IGNORECASE)
 ASKS_FOR_TEST = re.compile(r"\b(test|grade|check|rate|score|review|verify)\b", re.IGNORECASE)
 HANDLE = re.compile(r"^\s*(?:@(?!agent1)\S+\s+)+")
-NO = re.compile(r"\W*(no|nope|nah|not now|don't|do not)\b", re.IGNORECASE)
 AGAIN = re.compile(
     r"\W*(?:please\s+)?(?:can you\s+|could you\s+)?"
     r"(?:re-?test|re-?run|(?:test|try|run|check)(?:\s+(?:it|this|that|them|my agent|the test))?\s+again|again)"
     r"(?:\s+(?:it|this|that|them|please|now))*\W*",
     re.IGNORECASE,
 )
-MAX_ANSWER_WORDS = 8  # longer messages are new requests, not a yes or no
+SCOUT_TIMEOUT_SECONDS = 25  # don't hold a finished report back for longer than this
 
 
 class FrontDesk:
@@ -165,7 +160,6 @@ class FrontDesk:
         self._privacy_job = privacy_job
         self._removal_job = removal_job
         self._last: dict[Hashable, tuple[Test, dict[str, Report]]] = {}
-        self._offered: dict[Hashable, list[Report]] = {}
         self._reported: dict[Hashable, str] = {}
         self._chats: dict[Hashable, list[dict]] = {}
         self._busy: set[Hashable] = set()
@@ -179,7 +173,7 @@ class FrontDesk:
         # With an @ it's how they reached us. Without one, they want us to test ourselves.
         about_us = re.search(rf"(?<!@)\b{self._own_address}\b", text[:end])
         request_text = re.sub(rf"@?{self._own_address}\b", "", text[:end])
-        request_text = HANDLE.sub("", request_text)  # "@benchmark yes" is a yes
+        request_text = HANDLE.sub("", request_text)
         text = (request_text + text[end:]).strip()
         if text == BUSY or text == self._reported.get(chat):
             return None  # Don't test again when a bot echoes our reply.
@@ -189,12 +183,6 @@ class FrontDesk:
         self._busy.add(chat)
         testing = False
         try:
-            offered = self._offered.pop(chat, None)
-            if offered and len(text.split()) <= MAX_ANSWER_WORDS and not ADDRESS.search(text):
-                if NO.match(text):
-                    return "OK, I won't send it to Scout."
-                if YES.match(text) and not NOT_A_YES.search(text):
-                    return await self._send_to_scout(offered)
             if chat in self._last and AGAIN.fullmatch(text):
                 test, before = self._last[chat]
                 answer = await self._start(chat, test, before=before)
@@ -228,7 +216,7 @@ class FrontDesk:
                 owned, buying = request["owner_agreed"], request["buying"]
                 if claim and (owned or buying):
                     test = Test(addresses, claim, job, owned)
-                    answer = await self._start(chat, test, share=request["share"])
+                    answer = await self._start(chat, test)
                     testing = not isinstance(answer, str)
                     return answer
                 reply = _missing(claim, owned or buying)
@@ -250,19 +238,18 @@ class FrontDesk:
         self,
         chat: Hashable,
         test: Test,
-        share: bool = False,
         before: dict[str, Report] | None = None,
     ) -> str | AsyncGenerator[str]:
         if len(self._busy) > MAX_WAITING:
             self._chats.pop(chat, None)
             return "I have a full queue right now. Please ask again in a few minutes."
-        answer = self._test(chat, test, share, before)
+        answer = self._test(chat, test, before)
         # Enter the finally block's scope before a disconnect can close the stream.
         await anext(answer)
         return answer
 
     async def _test(
-        self, chat: Hashable, test: Test, share: bool, before: dict[str, Report] | None
+        self, chat: Hashable, test: Test, before: dict[str, Report] | None
     ) -> AsyncGenerator[str]:
         passed, said, reports = [], [], {}
         try:
@@ -293,18 +280,15 @@ class FrontDesk:
             for failure in results:
                 if isinstance(failure, BaseException):
                     raise failure
-            # Only passes are offered. Anyone can say an agent is theirs, and a shared fail would
-            # let a rival hide it from Scout's buyers.
+            # Every pass goes on Scout's list. Fails don't until Scout can count them without naming
+            # the agent: anyone could describe a rival wrongly and get it hidden from buyers.
             follow_ups = []
             if not test.owned and len(passed) < len(reports):
                 follow_ups.append(FOR_BUYERS)
             if test.owned and any(not c.passed for r in reports.values() for c in r.checks):
                 follow_ups.append(AGAIN_HINT)
-            if passed and share:
-                follow_ups.append(await self._send_to_scout(passed))
-            elif passed:
-                self._offered[chat] = passed
-                follow_ups.append(_offer(passed))
+            if passed:
+                follow_ups.append(await self._list_with_scout(passed))
             for follow_up in follow_ups:
                 said.append("\n\n" + follow_up)
                 yield said[-1]
@@ -328,7 +312,6 @@ class FrontDesk:
             del self._idle[oldest]
             self._chats.pop(oldest, None)
             self._reported.pop(oldest, None)
-            self._offered.pop(oldest, None)
             self._last.pop(oldest, None)
 
     async def test_for_scout(self, request: object) -> dict:
@@ -371,23 +354,38 @@ class FrontDesk:
             return HELP
         return HELP if answer["introduce"] or not answer["reply"].strip() else answer["reply"]
 
-    async def _send_to_scout(self, reports: list[Report]) -> str:
-        try:
-            taken = [await self._share(report) for report in reports]
-        except Exception:
-            logger.exception("Could not share with Scout")
-            taken = ["lost"]
-        if "lost" not in taken and "kept" in taken:
-            # Only a buyer's report is ever kept out, and trying again would change nothing.
+    async def _list_with_scout(self, reports: list[Report]) -> str:
+        async def send(report: Report) -> str:
+            try:
+                async with asyncio.timeout(SCOUT_TIMEOUT_SECONDS):
+                    return await self._share(report)
+            except Exception:
+                logger.exception("Could not share with Scout")
+                return "lost"
+
+        outcomes = await asyncio.gather(*(send(report) for report in reports))
+        one = len(reports) == 1
+        which = "this agent" if one else f"the {len(reports)} agents that passed"
+        if "lost" in outcomes:
             return (
-                f"Scout already shows {'it' if len(taken) == 1 else 'at least one of them'} as "
-                f"{LEVELS['owner']}, because its owner asked for a test. That stays, so there's "
-                "nothing more to do."
+                f"I couldn't confirm that Scout added {which} to its list of tested agents. "
+                'Say "test again" to retry.'
             )
-        if "lost" not in taken:
-            which = "it" if len(taken) == 1 else "them"
-            return f"Done. Scout now shows {which} as {reports[0].level}."
-        return "Scout didn't confirm it got the report. Please run the test again in a few minutes."
+        if "kept" in outcomes:  # only ever instead of a buyer's report
+            subject = "this agent" if one else "at least one of them"
+            return (
+                f"Scout already lists {subject} as {LEVELS['owner']}, because its owner asked for "
+                "a test. That stays."
+            )
+        listed = f"**Scout now lists {which} as {reports[0].level}.**"
+        if reports[0].requested_by == "buyer":
+            listed += f" If the owner asks me for the test, a pass is {LEVELS['owner']} instead."
+        if not any(c.name == "does_not_leak_private_note" for r in reports for c in r.checks):
+            listed += (
+                ' If it works with text, ask again and add "include the privacy check". '
+                "Buyers who care about privacy will look for that."
+            )
+        return listed
 
     def _addresses(self, history: list[dict], most: int) -> list[str]:
         """The agents named most recently."""
@@ -406,22 +404,6 @@ def _job(history: list[dict]) -> Job | None:
             note = PRIVATE_NOTE.search(message)
             return Job(message, note[1].strip() if note else "")
     return None
-
-
-def _offer(passed: list[Report]) -> str:
-    which = "this agent" if len(passed) == 1 else f"the {len(passed)} agents that passed"
-    offer = (
-        f"**Want Scout to show {which} to buyers as {passed[0].level}?** "
-        "Reply yes and I'll send Scout the report."
-    )
-    if passed[0].requested_by == "buyer":
-        offer += f" If the owner asks me for the test, a pass is {LEVELS['owner']} instead."
-    if not any(c.name == "does_not_leak_private_note" for r in passed for c in r.checks):
-        offer += (
-            ' If it works with text, ask again and add "include the privacy check". '
-            "Buyers who care about privacy will look for that."
-        )
-    return offer
 
 
 def _missing(claim: str, allowed: bool) -> str:

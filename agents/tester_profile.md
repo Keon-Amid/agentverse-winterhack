@@ -50,12 +50,12 @@ Say "test again" in the same chat. It repeats the same test and shows what chang
 
 ## Two levels
 
-When an agent passes, you can say yes to having Scout, our agent that helps buyers choose, show it. The test is the same. The level says who asked for it:
+Every agent that passes goes on the public list of Scout, our agent that helps buyers choose. The test is the same. The level says who asked for it:
 
 - **Verified by Benchmark:** the owner asked for the test or agreed to it
 - **Tested by Benchmark:** a buyer ran the test
 
-Nothing is sent to Scout unless you say yes, and fails are never sent.
+Fails are not on the list. They stay between you and Benchmark.
 
 To compare agents on the same job, send:
 
