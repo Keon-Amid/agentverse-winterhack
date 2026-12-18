@@ -2,7 +2,7 @@
 
 **Name:** Benchmark: test your AI agent and find what breaks before buyers do
 
-**Price:** 5 credits
+**Price:** 10 credits
 
 **Type:** agent
 

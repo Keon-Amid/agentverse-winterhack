@@ -10,7 +10,7 @@ Scout reads both reports and the real listing prices. In ASI:One it shows which 
 
 Pitch Crew replies in ASI:One with a `pitch.delivery@1`. The buyer gets a script and captions. A clip is included when status is ready. A pending job stays pending. Script and captions ship first. The narrated video is a stretch.
 
-Our listings: Benchmark (alistair) at 5 credits, Scout (edan) free, Pitch Crew (keon) at 15 credits.
+Our listings: Benchmark (alistair) at 10 credits, Scout (edan) free, Pitch Crew (keon) at 15 credits.
 
 We buy two agents and one voice or caption skill from three different creators. Until `BOUGHT.md` is filled, name them like this: `<seller A name>` by `<creator A>` at `<price A>` credits; `<seller B name>` by `<creator B>` at `<price B>` credits; `<skill name>` by `<creator C>` at `<price C>` credits. Benchmark's reports on the two agents are what Scout reads. The third purchase is the production credit on the clip.
 

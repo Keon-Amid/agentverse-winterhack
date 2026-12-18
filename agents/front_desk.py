@@ -62,7 +62,7 @@ checks, or writes "Job:" and their own job.
 - After a pass, the customer can choose to have Scout, a sister agent that helps buyers, show the \
 agent as Verified. Fails are never sent to Scout.
 - It tests text chat only, and it's a quick check, not a guarantee. Paying never changes a result.
-- It's listed on the hackathon marketplace for 5 credits. Nothing is charged in this chat.
+- It's listed on the hackathon marketplace for 10 credits. Nothing is charged in this chat.
 Fill in:
 - introduce: true if the latest message is a greeting, asks in general what you are or do, or asks \
 for a sample result. A ready-made introduction is then shown instead of your reply.

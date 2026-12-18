@@ -24,4 +24,4 @@ Pitch Crew takes the approved, redacted evidence and a walkthrough we are allowe
 
 ## 2:30–3:00 · Step 5 · Credits (`OutroCTA`)
 
-We bought three creations from three other builders. Credit each by name. First summarizer: `<seller A name>`, by `<creator A>`, `<price A>` credits. Second summarizer: `<seller B name>`, by `<creator B>`, `<price B>` credits. Voice or caption skill: `<skill name>`, by `<creator C>`, `<price C>` credits. Pitch Crew used that skill on this clip. Read every name from `BOUGHT.md`. Listing prices: Benchmark five credits, Scout free, Pitch Crew fifteen.
+We bought three creations from three other builders. Credit each by name. First summarizer: `<seller A name>`, by `<creator A>`, `<price A>` credits. Second summarizer: `<seller B name>`, by `<creator B>`, `<price B>` credits. Voice or caption skill: `<skill name>`, by `<creator C>`, `<price C>` credits. Pitch Crew used that skill on this clip. Read every name from `BOUGHT.md`. Listing prices: Benchmark ten credits, Scout free, Pitch Crew fifteen.
