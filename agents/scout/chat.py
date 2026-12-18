@@ -129,7 +129,7 @@ def _save_plan(plan, session):
     save_json(PLAN, plan)
 
 
-async def _record(text, sender):
+async def _record(text, sender, purchases=None):
     try:
         report = reports.extract(text)
         if report is None:
@@ -143,6 +143,8 @@ async def _record(text, sender):
         if _snapshot is None:
             await asyncio.to_thread(startup)
         await asyncio.to_thread(save_json, path, report)
+        if purchases and _reports.get(report["agent"]) != report:
+            purchases.spawn(purchases.record(report, _snapshot["listings"]))
         _reports[report["agent"]] = report
         _skipped_reports.discard(report["agent"])
     return f"Recorded: {report['agent']} {'passed' if report['passed'] else 'failed'}"
@@ -258,13 +260,13 @@ def _remember(sender, request):
         _sessions[sender] = (monotonic(), request)
 
 
-async def respond(text: str, session: tuple | None = None) -> str | None:
+async def respond(text: str, session: tuple | None = None, *, purchases=None) -> str | None:
     sender = session[0] if session else None
     try:
         if not isinstance(text, str):
             return None if sender == BENCHMARK else APOLOGY
         if sender == BENCHMARK and "{" in text:
-            return await _record(text, sender)
+            return await _record(text, sender, purchases)
         if "{" in text:
             answer = await _record(text, sender)
             if answer:
@@ -273,7 +275,12 @@ async def respond(text: str, session: tuple | None = None) -> str | None:
         if wants_help(text):
             return HELP
         if wants_verification_status(text):
-            return await asyncio.to_thread(_verification_status)
+            answer = await asyncio.to_thread(_verification_status)
+            if purchases and purchases.logged:
+                from .bought import STATUS
+
+                answer += "\n" + STATUS
+            return answer
         # ASI:One may assign a fresh transport session to every turn.
         now = monotonic()
         while _sessions:

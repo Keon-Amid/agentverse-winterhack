@@ -10,7 +10,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from agents.common import chat_reply
-from agents.scout import chat, market, reports
+from agents.scout import __main__ as live
+from agents.scout import bought, chat, market, reports
 from agents.scout.__main__ import on_chat
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures/scout"
@@ -265,7 +266,9 @@ def test_verification_requires_listed_address():
     )
 
 
-@pytest.mark.parametrize("private, result", [(True, "passed"), (False, "failed"), (None, "not run")])
+@pytest.mark.parametrize(
+    "private, result", [(True, "passed"), (False, "failed"), (None, "not run")]
+)
 def test_verification_status(private, result):
     team = dict(listing("Team Studio"), url=f"https://example.org/{chat.BENCHMARK}")
     failed = dict(listing("Failed Studio"), description=f"Contact {OTHER}")
@@ -308,3 +311,167 @@ def test_verification_keeps_cached_result_if_file_disappears():
     answer = chat.handle("list tested agents")
     assert "**Studio**" in answer and "Report time unavailable" in answer
     assert answer.endswith(chat.TESTING)
+
+
+@pytest.fixture
+def caller(monkeypatch):
+    fake = Mock()
+    fake.feed.return_value = False
+    fake.ask = AsyncMock(return_value=SimpleNamespace(ok=True, text="clean", seconds=1.25))
+    fake.pending = []
+    fake.spawn.side_effect = fake.pending.append
+    monkeypatch.setattr(live, "purchases", bought.Purchases(fake, Mock()))
+    return fake
+
+
+def exchange(caller, text, sender=OTHER):
+    async def run():
+        ctx = SimpleNamespace(send=AsyncMock(), session="buyer")
+        await on_chat(ctx, sender, chat_reply(text))
+        assert not caller.pending or ctx.send.await_count == 2
+        while caller.pending:
+            await caller.pending.pop(0)
+        return [c.args[1].content[0].text for c in ctx.send.await_args_list[1:]]
+
+    return asyncio.run(run())
+
+
+def test_adapter_routing(caller):
+    caller.feed.return_value = True
+    ctx = SimpleNamespace(send=AsyncMock(), session="s")
+    msg = chat_reply(ASK)
+    asyncio.run(on_chat(ctx, OTHER, msg))
+    caller.feed.assert_called_once_with(OTHER, msg)
+    ctx.send.assert_awaited_once()
+    ack = ctx.send.await_args.args[1]
+    assert ack.acknowledged_msg_id == msg.msg_id
+    asyncio.run(live.on_ack(ctx, OTHER, ack))
+    caller.feed_ack.assert_called_once_with(OTHER, ack)
+    assert not chat._sessions and not chat.PLAN.exists()
+    live.purchases.sessions[bought.REDACTOR.address] = "new"
+    assert exchange(caller, ASK, bought.REDACTOR.address) == []
+    assert caller.feed.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "try the redactor: ",
+        "TEST Need-to-Know Redactor with ",
+        "ask REDACTOR: ",
+        "try need to know redactor with: ",
+    ],
+)
+def test_trial(caller, command):
+    assert exchange(caller, command + "x" * 2100) == [
+        "Asking Need-to-Know Redactor by nianniaw now. This can take up to 30 seconds.",
+        (
+            "“clean”\nNeed-to-Know Redactor replied in 1.25 seconds.\n"
+            "Called through agentverse-call-adapter by AVemmos, which our team bought on the marketplace."
+        ),
+    ]
+    assert caller.ask.await_args.args == (bought.REDACTOR.address, "x" * 2000)
+    assert caller.ask.await_args.kwargs["timeout"] == 30
+    assert caller.ask.await_args.kwargs["retries"] == 0
+    assert not chat._sessions and not chat.PLAN.exists()
+
+
+def test_trial_preserves_shopping(caller):
+    expected = asyncio.run(chat.respond(ASK, ("baseline", "s")))
+    assert exchange(caller, ASK) == [expected]
+    previous = chat._sessions[OTHER]
+    plan = chat.PLAN.read_bytes()
+    caller.ask.side_effect = TimeoutError
+    assert exchange(caller, "try redactor: private")[1].endswith("did not answer in time.")
+    assert chat._sessions[OTHER] == previous and chat.PLAN.read_bytes() == plan
+    assert "10 credits" in exchange(caller, "try 10 credits instead")[0]
+
+
+def test_trial_limits(caller, monkeypatch):
+    now = 0
+    monkeypatch.setattr(bought, "monotonic", lambda: now)
+    command = "try redactor: hello"
+    caller.ask.return_value.text = "x" * 1600
+    assert exchange(caller, command)[1].count("x") == 1500
+    assert "30 seconds between" in exchange(caller, command)[0]
+    now = 30
+    assert len(exchange(caller, command)) == 2
+    for i in range(28):
+        exchange(caller, command, str(i))
+    assert "30 tries" in exchange(caller, command, "new")[0]
+    assert caller.ask.await_count == 30
+    now = 3600
+    assert len(exchange(caller, command, "new")) == 2
+
+
+def test_menu_and_shared_memory(caller):
+    for question in ("what can you try?", "What did your team buy?"):
+        (menu,) = exchange(caller, question)
+        assert len(menu.splitlines()) == 3
+        assert all(name in menu for name in ("nianniaw", "jasimarshad", "AVemmos (code)"))
+    assert exchange(caller, "try Studio with: secret") == [bought.REFUSAL]
+    assert "shared" in exchange(caller, "ask Memory Store: remember secret")[0]
+    caller.ask.assert_not_awaited()
+    exchange(caller, "test the memory store with: SUMMARY")
+    assert caller.ask.await_args.args == (bought.MEMORY.address, "summary")
+
+
+def test_public_log(caller, monkeypatch):
+    question = "which agents are verified?"
+    assert bought.STATUS not in exchange(caller, question)[0]
+    assert not exchange(caller, json.dumps(report(passed=False)), chat.BENCHMARK)
+    exchange(caller, json.dumps(report(agent=OTHER)), chat.BENCHMARK)
+    caller.ask.assert_not_awaited()
+    data = report(claim="private claim")
+    data["checks"][0]["evidence"] = "private evidence"
+    text = json.dumps(data)
+    assert exchange(caller, text, chat.BENCHMARK) == [f"Recorded: {ADDRESS} passed"]
+    address, body = caller.ask.await_args.args
+    assert address == bought.MEMORY.address
+    assert body.startswith("remember Benchmark tested Studio by River on ")
+    assert body.endswith(
+        " UTC: passed. Private-details check: passed. Source: Scout verification log."
+    )
+    assert "private claim" not in body and "private evidence" not in body
+    assert caller.ask.await_args.kwargs["timeout"] == 20
+    assert caller.ask.await_args.kwargs["retries"] == 0
+    exchange(caller, text, chat.BENCHMARK)
+    chat.startup()
+    monkeypatch.setattr(live, "purchases", bought.Purchases(caller, Mock()))
+    exchange(caller, text, chat.BENCHMARK)
+    caller.ask.assert_awaited_once()
+    assert exchange(caller, question)[0].endswith(bought.STATUS)
+    assert bought.STATUS not in chat.handle(question)
+
+
+def test_log_failure(caller, caplog):
+    caller.ask.side_effect = RuntimeError("offline")
+    assert exchange(caller, json.dumps(report()), chat.BENCHMARK) == [f"Recorded: {ADDRESS} passed"]
+    assert "Memory Store" in caplog.text
+    assert bought.STATUS not in exchange(caller, "which agents are verified?")[0]
+
+
+def test_adapter_with_fake_transport(monkeypatch):
+    from agents.scout.vendor_agent_call import ChatCaller
+
+    async def run():
+        async def deliver(address, msg):
+            assert address == bought.REDACTOR.address
+            assert msg.content[0].text == "example"
+            for session, reply in [("old", "stale"), ("current", "clean")]:
+                ctx = SimpleNamespace(send=AsyncMock(), session=session)
+                await on_chat(ctx, address, chat_reply(reply))
+                ctx.send.assert_awaited_once()
+            return SimpleNamespace(status="sent")
+
+        transport = SimpleNamespace(session="current", send=deliver)
+        adapter = ChatCaller()
+        monkeypatch.setattr(live, "purchases", bought.Purchases(adapter, lambda: transport))
+        buyer = SimpleNamespace(session="buyer", send=AsyncMock())
+        await on_chat(buyer, OTHER, chat_reply("try redactor: example"))
+        assert buyer.send.await_count == 2
+        await asyncio.wait_for(asyncio.gather(*adapter._tasks), timeout=1)
+        assert buyer.send.await_count == 3
+        assert buyer.send.await_args.args[1].content[0].text.startswith("“clean”")
+
+    asyncio.run(run())
