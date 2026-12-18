@@ -10,8 +10,10 @@ from agents.scoring import ask_asi_one
 
 SCOUT = "agent1qgwy7kj2gzljs2j4p000u9p9ga4qam7zqv2sq7mjy8vsdusjj7evcqhdcf6"
 SCOUT_CREATOR = "mlgquickscopingswagtroller"
+SCOUT_MARKET_NAME = "goatbeast"  # how the marketplace labels Scout's creator
 BENCHMARK = "agent1q2hvhkzsp0vuqpzplln8uptx240zdr3tdy0jmpcwg2nr5jayq6pr5xa5qsc"
-TEAM_ADDRESSES = (BENCHMARK,)
+PITCH_CREW = "agent1qgxpktueh45094jd845deymtqzpepq8wdcnx605uaseq4a3gvu4svqa9eze"
+TEAM_ADDRESSES = (BENCHMARK, PITCH_CREW)
 
 
 def mentions(row, address):
@@ -33,7 +35,8 @@ def is_scout(row):
     name = row["name"].strip().casefold()
     creator = row.get("creator", "").strip().casefold().rstrip(".…")
     return (name == "scout" or name.startswith("scout: what to buy")) and (
-        creator.startswith("mlgquick") and SCOUT_CREATOR.startswith(creator)
+        (creator.startswith("mlgquick") and SCOUT_CREATOR.startswith(creator))
+        or creator == SCOUT_MARKET_NAME
     )
 
 

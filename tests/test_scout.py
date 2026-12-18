@@ -6,6 +6,7 @@ import pytest
 from agents.scout import chat
 from agents.scout.catalog import load_catalog
 from agents.scout.core import build_plan, private_of
+from agents.scout.match import TEAM_ADDRESSES
 from agents.scout.parse import parse_request
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures/scout"
@@ -488,10 +489,11 @@ def test_clean_probe_cannot_replace_benchmark_check():
     assert build_plan("summary", 10, False, [row])["selected"] == "Reader"
 
 
+@pytest.mark.parametrize("address", TEAM_ADDRESSES)
 @pytest.mark.parametrize("field", ["url", "description"])
-def test_team_disclosure(field):
+def test_team_disclosure(field, address):
     row = listing("Team Voice", 5, "Voice")
-    row[field] = f"Voice https://example.org/{chat.BENCHMARK}"
+    row[field] = f"Voice https://example.org/{address}"
     chat.LISTINGS.write_text(json.dumps({"listings": [row]}))
     assert "**Team Voice** (from Scout's team) by Sam" in chat.handle("I need a voice")
     assert json.loads(chat.PLAN.read_text())["selected"] == "Team Voice"
