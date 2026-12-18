@@ -535,7 +535,14 @@ def test_buyer_test(caller, command):
     call, log = caller.ask.await_args_list
     assert call.args == (
         chat.BENCHMARK,
-        json.dumps({"test_request": {"agents": [ADDRESS], "claim": "Voice", "check": None}}),
+        json.dumps(
+            {
+                "test_request": {
+                    "agents": [{"address": ADDRESS, "claim": "Records narration"}],
+                    "check": None,
+                }
+            }
+        ),
     )
     assert call.kwargs["timeout"] == 100 and call.kwargs["retries"] == 0
     assert log.args[0] == bought.MEMORY.address
@@ -678,9 +685,11 @@ def test_comparison(caller, monkeypatch):
         json.dumps(
             {
                 "test_request": {
-                    "agents": [ADDRESS, OTHER, third],
-                    "claim": "My project needs voice and captions",
-                    "check": "private-details",
+                    "agents": [
+                        {"address": a, "claim": "Records narration"}
+                        for a in (ADDRESS, OTHER, third)
+                    ],
+                    "check": None,
                 }
             }
         ),
@@ -706,7 +715,13 @@ def test_benchmark_targets_and_privacy():
     assert benchmark.eligible(rows) == [rows[2], rows[4]]
     tests = benchmark.BuyerTests(job="Keep source links " + "a" * 220)
     body = json.loads(tests.payload([rows[2]]))["test_request"]
-    assert body["check"] == "privacy" and len(body["claim"]) == 200
+    assert body == {"agents": [{"address": ADDRESS, "claim": "2"}], "check": "privacy"}
+    long = dict(rows[2], claim="a" * 300)
+    assert len(json.loads(tests.payload([long]))["test_request"]["agents"][0]["claim"]) == 200
+    tests.picks = [rows[2]]
+    for typed in ("@use-scout test them", "@use-scout, Test them!", "@a @b test it"):
+        assert tests.select(typed, str) == [rows[2]]
+    assert tests.select("@use-scout find me a tester", str) == []
     tests.job = "Summarize"
     tests.privacy = True
     assert json.loads(tests.payload(rows))["test_request"]["check"] == "privacy"

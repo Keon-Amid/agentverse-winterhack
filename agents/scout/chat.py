@@ -275,7 +275,10 @@ def _reply(request, plan, listings, fetched, skipped, *, general=False, tests=No
     if len(tested) >= 2:
         blocks.append(benchmark.comparison(tested))
     if tests is not None:
-        tests.picks = picks
+        tests.picks = [
+            dict(c, claim=listing_claim(by_listing[c["name"], c["creator"], c["agent"]]))
+            for c in picks
+        ]
         tests.job = request.job
         tests.privacy = request.require_privacy
     proof_jobs = request.proof_jobs

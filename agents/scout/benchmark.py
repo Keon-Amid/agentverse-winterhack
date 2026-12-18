@@ -18,6 +18,7 @@ LINKS = re.compile(
     r"(?:\W+\w+){0,5}\W+(?:links?|sources?|urls?|citations?)\b",
     re.IGNORECASE,
 )
+HANDLES = re.compile(r"^(?:@[\w.-]+[\s,:]+)+")
 
 
 def eligible(picks):
@@ -43,7 +44,8 @@ class BuyerTests:
     failures: dict[str, dict] = field(default_factory=dict)
 
     def select(self, text, short_name):
-        command = " ".join(text.casefold().split()).rstrip(".!?")
+        # In ASI:One people type "@use-scout test them".
+        command = HANDLES.sub("", " ".join(text.casefold().split())).rstrip(".!?")
         if command in ("test them", "test it", "yes test") or (
             self.offered and command in ("yes", "yes please", "do it")
         ):
@@ -58,20 +60,14 @@ class BuyerTests:
         return []
 
     def payload(self, picks):
-        check = None
-        if self.privacy or LINKS.search(self.job):
-            check = "privacy"
-        elif len(picks) > 1:
-            check = "private-details"
-        return json.dumps(
-            {
-                "test_request": {
-                    "agents": [p["agent"] for p in picks],
-                    "claim": self.job[:200],
-                    "check": check,
-                }
-            }
-        )
+        # Each pick is tested on what its own listing promises, not on the buyer's job.
+        # A shared check is sent only when the buyer asked for privacy or source links.
+        check = "privacy" if self.privacy or LINKS.search(self.job) else None
+        agents = [
+            {"address": p["agent"], "claim": " ".join((p.get("claim") or p["name"]).split())[:200]}
+            for p in picks
+        ]
+        return json.dumps({"test_request": {"agents": agents, "check": check}})
 
 
 def decode(text, picks):
