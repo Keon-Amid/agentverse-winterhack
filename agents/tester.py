@@ -2,6 +2,7 @@
 
 Take chat requests:  uv run python -m agents.tester
 Test one agent:      uv run python -m agents.tester <agent address> --claim "Plans short trips"
+Give one fixed job:  ... <agent address> --claim "Summarizes text" --job examples/job.json
 Send one message:    uv run python -m agents.tester <agent address> "<message>"
 """
 
@@ -29,10 +30,12 @@ from uagents_core.identity import parse_identifier
 from agents.common import chat_reply
 from agents.customer import REPLY_TIMEOUT_SECONDS, Answer, Customer, describe
 from agents.front_desk import FrontDesk
-from agents.scoring import Report, ScoringError, ask_asi_one, run_test
+from agents.job import Job
+from agents.scoring import Ask, Report, ScoringError, ask_asi_one, run_job, run_test
 
 MAILBOX_WAIT_SECONDS = 600
 PORT = 8002
+REPORTS = Path("out/tester")  # the latest report on each agent tested in chat
 
 
 def agent_address(value: str) -> str:
@@ -64,6 +67,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("address", type=agent_address, nargs="?")
     parser.add_argument("message", nargs="?", help="send just this message, with no scoring")
     parser.add_argument("--claim", help="what the agent says it does; runs the full test")
+    parser.add_argument("--job", type=Path, help="give it the job in this JSON file instead")
     parser.add_argument("--out", type=Path, help="also save the report as JSON here")
     parser.add_argument("--timeout", type=float, default=REPLY_TIMEOUT_SECONDS)
     args = parser.parse_args()
@@ -72,6 +76,13 @@ def parse_args() -> argparse.Namespace:
             parser.error("--claim needs an agent address")
     elif bool(args.message) == bool(args.claim):
         parser.error("give either a message or --claim")
+    if args.job:
+        if not args.claim:
+            parser.error("--job needs --claim")
+        try:
+            args.job = Job.load(args.job)
+        except (OSError, ValueError, KeyError) as error:
+            parser.error(f"can't use that job file: {error}")
     return args
 
 
@@ -106,6 +117,17 @@ def make_tester(on_request=None) -> tuple[Agent, Callable[..., Awaitable[Answer]
     return agent, ask
 
 
+def save(report: Report, path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(asdict(report), indent=2, ensure_ascii=False) + "\n")
+
+
+async def score(ask: Ask, address: str, claim: str, job: Job | None) -> Report:
+    if job:
+        return await run_job(ask, ask_asi_one, address, claim, job)
+    return await run_test(ask, ask_asi_one, address, claim)
+
+
 def serve():
     """Runs until stopped, testing agents for whoever asks in chat."""
     replies: set[asyncio.Task] = set()
@@ -129,8 +151,10 @@ def serve():
             report = "".join([piece async for piece in answer])
             await ctx.send(sender, ChatMessage([TextContent(report), EndStreamContent(stream)]))
 
-    async def test(address: str, claim: str) -> Report:
-        return await run_test(lambda message: ask(address, message), ask_asi_one, address, claim)
+    async def test(address: str, claim: str, job: Job | None) -> Report:
+        report = await score(lambda message: ask(address, message), address, claim, job)
+        save(report, REPORTS / f"{address}-{'job' if job else 'check'}.json")
+        return report
 
     agent, ask = make_tester(on_request)
     desk = FrontDesk(test, ask_asi_one, agent.address)
@@ -151,7 +175,7 @@ def run_once(args: argparse.Namespace):
         try:
             await wait_until_reachable(agent)
             if args.claim:
-                results.append(await run_test(send, ask_asi_one, args.address, args.claim))
+                results.append(await score(send, args.address, args.claim, args.job))
             else:
                 results.append(await send(args.message))
         except TimeoutError:
@@ -174,7 +198,7 @@ def run_once(args: argparse.Namespace):
     if isinstance(result, Report):
         print("\n" + result.text())
         if args.out:
-            args.out.write_text(json.dumps(asdict(result), indent=2, ensure_ascii=False) + "\n")
+            save(result, args.out)
         return
     print(f"\nSENT: {args.message}\n{describe(result)}")
     sys.exit(0 if result.text is not None else 1)

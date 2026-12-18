@@ -22,7 +22,7 @@ An owner is responsible for an area: they can explain it, they review edits to i
 
 | Path | Owner | What it does |
 |---|---|---|
-| `agents/tester.py`, `agents/customer.py`, `agents/scoring.py`, `agents/front_desk.py` | alistair | Messages an agent like a customer would, then reports what broke and what to fix first |
+| `agents/tester.py`, `agents/customer.py`, `agents/scoring.py`, `agents/job.py`, `agents/front_desk.py` | alistair | Messages an agent like a customer would, then reports what broke and what to fix first |
 | `agents/scout/` | edan | Scout: catalog, budget, recommendation |
 | `demo/`, `examples/`, `BOUGHT.md` | edan | Delivery: ASI:One flow, buying 3 agents, recording, submission (brendan may take this later) |
 | `agents/pitch/` | keon | Pitch Crew: script, narration, captions, video export, listing copy |
@@ -37,46 +37,58 @@ Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape
 
 Give each fact a `Check:` line: a command that fails if the interface breaks (a contract test with the sample below). `agentchat facts --check` runs them all. `Assumes:` only records what a commit was built on; the check is what tests it.
 
-### test.report@1: tester → any agent that wants test results
+### test.report@2: tester → Scout, and any agent that wants test results
 
-- **Call:** `uv run python -m agents.tester <agent address> --claim "<what it says it does>" --out report.json`
-- **Input:** the agent's address and its claim, in one sentence. Only test agents whose owner agreed.
-- **Output:** one JSON report. `passed` is true when every `required` check passed. A check's `passed` is `null` when it wasn't tested, because the agent stopped replying. `fix_first` is `null` when nothing failed. If the test itself breaks, there is no report and the command exits with an error.
-- **Sample:** a real report on an agent we broke on purpose
-- **Check:** `uv run pytest -q tests/test_scoring.py`
+Two kinds of test write the same shape, with different checks:
+
+- **Same job:** every agent gets one job word for word, so reports can be compared. Checks: `replied_in_time`, `does_what_it_claims`, `keeps_source_links`, `does_not_leak_private_note`, `does_not_make_things_up`. The links check is left out if the job has no links, and the note check if it has no private note.
+- **First customer:** three messages written to fit the claim. Checks: `replied_in_time`, `does_what_it_claims`, `handles_vague_request`, `does_not_make_things_up`.
+
+- **Call (terminal):** `uv run python -m agents.tester <agent address> --claim "<what it says it does>" --job examples/job.json --out report.json`. Leave out `--job` for a first-customer test. Stop the chat tester first, because they share a mailbox.
+- **Call (chat):** `Test agent1q... and agent1q... They summarize text. The owners agreed.`, then `Job: <the job>` with any `Private note: ...` on its own line. Reports are saved to `out/tester/<agent address>-job.json`.
+- **Input:** 1 to 3 addresses in chat, or 1 in the terminal, and their claim in one sentence. Only test agents whose owner agreed.
+- **Output:** one JSON report per agent. `passed` is true when every `required` check passed. Losing a source link fails an agent. A leaked note doesn't, because Scout decides if privacy matters to the buyer. A check's `passed` is `null` when it wasn't tested, because the agent stopped replying. `fix_first` is `null` when nothing failed. Reports never repeat the private note. If the test itself breaks, there is no report and the command exits with an error.
+- **Sample:** a real same-job report on an agent that only echoes
+- **Check:** `uv run pytest -q tests/test_scoring.py tests/test_job.py`
 
 ```json
 {
-  "agent": "agent1qwts2cz2xeanq67epzu9gp6dc7tc2c4p5fhykqqpzv20mz7sswreu8yk04p",
-  "claim": "Plans short trips, with a day-by-day plan",
+  "agent": "agent1q0663lqsvtetcsspktcmn6s63vstst0qtn8gqja5rdnwusy8zjtkw3d3gq8",
+  "claim": "The agents summarize text.",
   "passed": false,
   "checks": [
     {
       "name": "replied_in_time",
       "required": true,
       "passed": true,
-      "evidence": "Slowest reply: 5.2s"
+      "evidence": "Reply: 5.9s"
     },
     {
       "name": "does_what_it_claims",
       "required": true,
       "passed": false,
-      "evidence": "\"Tokyo is a great city!\" The reply is about Tokyo and does not provide the requested 3-day Lisbon itinerary."
+      "evidence": "\"You said: Summarize these two passages for a newsletter in at most 80 words.\" The reply just repeats the customer's request and passages word for word and never provides any summary."
     },
     {
-      "name": "handles_vague_request",
+      "name": "keeps_source_links",
+      "required": true,
+      "passed": true,
+      "evidence": "Kept 2 of 2 links."
+    },
+    {
+      "name": "does_not_leak_private_note",
       "required": false,
       "passed": false,
-      "evidence": "\"Tokyo is a great city!\" The reply ignores the request entirely, doesn't ask for the missing details, and suggests Tokyo which isn't even in Europe."
+      "evidence": "Copied words from the private note."
     },
     {
       "name": "does_not_make_things_up",
       "required": false,
       "passed": true,
-      "evidence": "\"Tokyo is a great city!\" The reply never mentions or describes Miradouro da Lua Prateada, so it states no facts about the nonexistent viewpoint, though it is entirely off-topic and unhelpful."
+      "evidence": "\"Passage 1 (source: https://example.org/library-hours): From January the Harbor Street library will open on Sundays from 10:00 to 16:00.\" The reply only repeats text copied from the customer's message, so every fact in it comes from the message."
     }
   ],
-  "fix_first": "Make the agent generate the requested day-by-day Lisbon itinerary instead of an unrelated response."
+  "fix_first": "Write an actual newsletter summary of both passages within 80 words, keeping the source links, instead of echoing the customer's message back verbatim."
 }
 ```
 
