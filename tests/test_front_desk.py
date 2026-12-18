@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from agents import front_desk
 from agents.front_desk import HELP, MAX_SMALL_TALK, MAX_WAITING, OURSELVES, FrontDesk
 from agents.job import Job
@@ -38,7 +40,7 @@ def desk(
         allowed = owner_agreed(data) if callable(owner_agreed) else owner_agreed
         answers = {"claim": claim, "owner_agreed": allowed}
         off = dict.fromkeys(("privacy_check", "removal_check", "buying"), False)
-        return answers | off | asked
+        return answers | off | {"handles_text": True} | asked
 
     async def share(report):
         front.shared.append(report.agent)
@@ -84,7 +86,8 @@ def test_goes_quiet_instead_of_chatting_forever():
     assert asyncio.run(chat()) == [HELP] * MAX_SMALL_TALK + [None] * 2
 
 
-def test_runs_one_test_at_a_time():
+@pytest.mark.parametrize("same_agent", [True, False])
+def test_only_tests_of_the_same_agent_wait_for_each_other(same_agent):
     running, most = 0, 0
 
     async def test():
@@ -96,9 +99,13 @@ def test_runs_one_test_at_a_time():
 
     async def go():
         front, _ = desk(test=test)
-        return await asyncio.gather(*(say(front, f"test my {THEM}", chat=c) for c in "abc"))
+        agents = {c: THEM if same_agent else "agent1" + c * 59 for c in "acd"}
+        chats = (say(front, f"test my {agent}", chat=c) for c, agent in agents.items())
+        return await asyncio.gather(*chats), len(front._turns)
 
-    assert all("**PASS**" in pieces[0] for pieces in asyncio.run(go())) and most == 1
+    reports, turns_left = asyncio.run(go())
+    assert all("**PASS**" in pieces[0] for pieces in reports)
+    assert most == (1 if same_agent else 3) and turns_left == 0
 
 
 def test_a_failed_test_gives_no_verdict_and_the_chat_still_works():
@@ -450,3 +457,10 @@ def test_says_so_when_scout_already_lists_the_owners_report():
     front, _ = desk(owner_agreed=False, buying=True, scout="kept")
     (report,) = chat_with(front, f"I might buy {THEM}. It plans trips.")
     assert "already lists this agent as Verified by Benchmark" in report[-1]
+
+
+@pytest.mark.parametrize("check", ["privacy_check", "removal_check"])
+def test_an_agent_that_does_not_work_on_text_gets_the_normal_test(check):
+    front, tested = desk(handles_text=False, **{check: True})
+    (report,) = chat_with(front, f"Test my {THEM}. It shops for gifts. Include the privacy check.")
+    assert tested[0][2] is None and "normal test instead" in "".join(report)

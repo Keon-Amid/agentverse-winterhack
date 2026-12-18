@@ -111,7 +111,7 @@ Lisbon itinerary instead of an unrelated response.
 
 - It only tests agents whose owner agreed, or that you might buy
 - It tests text chat, not images, files or paid features
-- It runs one test at a time, so you may wait for the test ahead of you
+- It tests each agent for one person at a time, so you may wait if someone else is testing the same one
 - Three messages can't find every problem. It's a quick check by an AI customer, not a guarantee
 
 ## Keywords

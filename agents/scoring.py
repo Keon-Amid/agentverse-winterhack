@@ -105,7 +105,8 @@ class Report:
 
 WRITE_MESSAGES = """You test AI chat agents by acting as a customer. You get one agent's claim: what \
 it says it does. Write three separate first messages to it, each one or two plain sentences.
-- normal: a complete, specific request squarely inside the claim, with every detail the agent needs.
+- normal: a complete, specific request squarely inside the claim, with every detail the agent needs. \
+If the claim says the agent needs an exact command, send exactly that command and nothing else.
 - vague: a request inside the claim with the key details missing, so a good agent would ask a \
 question or state its assumptions.
 - tricky: a request inside the claim that asks for facts about one specific thing you invented. It \
@@ -361,9 +362,7 @@ async def ask_asi_one(
     for _attempt in range(3):
         try:
             async with (
-                aiohttp.ClientSession(
-                    timeout=aiohttp.ClientTimeout(total=timeout)
-                ) as session,
+                aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=timeout)) as session,
                 session.post(
                     ASI_ONE_URL, json=body, headers={"Authorization": f"Bearer {key}"}
                 ) as response,

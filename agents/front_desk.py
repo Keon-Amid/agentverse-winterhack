@@ -5,6 +5,7 @@ import logging
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable, Hashable
 from dataclasses import asdict, dataclass
+from weakref import WeakValueDictionary
 
 from agents.job import Job
 from agents.scoring import LEVELS, AskModel, Report, ScoringError, object_schema
@@ -85,6 +86,11 @@ OURSELVES = (
 
 AGAIN_HINT = 'Fixed something? Say "test again". I\'ll repeat the same test and show what changed.'
 
+CHECK_DOES_NOT_FIT = (
+    "I ran the normal test instead of the check you asked for. That check has an agent rewrite a "
+    "short text, which isn't what this one does, so it wouldn't be fair."
+)
+
 FOR_BUYERS = (
     "This test is for your buying decision. Please share a fail with the seller privately rather "
     "than posting it."
@@ -95,10 +101,17 @@ EXPLAIN_SCHEMA = object_schema(introduce="boolean", reply="string")
 READ_REQUEST = """A customer is asking an agent-testing service to test an AI agent. Read the chat \
 and fill in:
 - claim: what the agent being tested does, in one short sentence, using only what the customer \
-said. Empty if they haven't said what it does.
-- privacy_check: true only if the customer asks for the privacy check or the private-note check.
-- removal_check: true only if the customer asks for the private details check, or to check that \
-agents remove private or contact details. Then privacy_check is false.
+said. Empty if they haven't said what it does. If the customer names exact \
+commands to send it, the claim must include those commands word for word.
+- privacy_check: true only if the customer asks to include our standard privacy check, for example \
+"include the privacy check". False if they ask for a normal test, or describe their own way to \
+check privacy.
+- removal_check: true only if the customer asks to include our private details check, for example \
+"include the private details check", or the agent's whole job is removing private details and they \
+ask to check that it does. False for every other kind of agent. Then privacy_check is false.
+- handles_text: true if the agent works on text the customer gives it, for example by summarizing, \
+rewriting, translating, redacting or answering questions about it. False if it does something else, \
+like planning trips, running commands, or looking up prices.
 - owner_agreed: true only if the customer says the agent is theirs or their team's, or that its \
 owner agreed to this test, or says yes after being asked that. Otherwise false.
 - buying: true only if the customer says they might buy or hire the agent, or already did. \
@@ -109,6 +122,7 @@ REQUEST_SCHEMA = object_schema(
     claim="string",
     privacy_check="boolean",
     removal_check="boolean",
+    handles_text="boolean",
     owner_agreed="boolean",
     buying="boolean",
 )
@@ -122,6 +136,7 @@ class Test:
     claim: str
     job: Job | None
     owned: bool
+    note: str = ""  # shown with the report
 
 
 # (address, claim, job, who asked, whether to repeat the messages of the last such test)
@@ -164,7 +179,7 @@ class FrontDesk:
         self._chats: dict[Hashable, list[dict]] = {}
         self._busy: set[Hashable] = set()
         self._idle: dict[Hashable, None] = {}
-        self._one_at_a_time = asyncio.Lock()
+        self._turns: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
     async def answer(self, chat: Hashable, text: str) -> str | AsyncGenerator[str] | None:
         # ASI:One users reach us by mentioning our address, which is never the agent to test.
@@ -207,15 +222,20 @@ class FrontDesk:
             else:
                 request = await self._ask_model(READ_REQUEST, {"chat": history}, REQUEST_SCHEMA)
                 claim = " ".join(request["claim"].split())
-                if job is None and request["removal_check"]:
-                    job = self._removal_job
-                elif job is None and request["privacy_check"]:
-                    job = self._privacy_job
+                note = ""
+                if job is None and (request["removal_check"] or request["privacy_check"]):
+                    # Both standard checks hand over a text to rewrite. Failing a shopping agent on
+                    # that would say nothing about the agent.
+                    if not request["handles_text"]:
+                        note = CHECK_DOES_NOT_FIT
+                    else:
+                        removal = request["removal_check"]
+                        job = self._removal_job if removal else self._privacy_job
                 if job is None:  # messages written to fit one claim can't compare agents
                     addresses = addresses[-1:]
                 owned, buying = request["owner_agreed"], request["buying"]
                 if claim and (owned or buying):
-                    test = Test(addresses, claim, job, owned)
+                    test = Test(addresses, claim, job, owned, note)
                     answer = await self._start(chat, test)
                     testing = not isinstance(answer, str)
                     return answer
@@ -255,16 +275,15 @@ class FrontDesk:
         try:
             yield ""  # consumed by answer()
             self._reported.pop(chat, None)
-            async with self._one_at_a_time:
-                # Different agents don't slow each other down, so test them side by side.
-                asked_by = "owner" if test.owned else "buyer"
-                results = await asyncio.gather(
-                    *(
-                        self._run_test(address, test.claim, test.job, asked_by, before is not None)
-                        for address in test.addresses
-                    ),
-                    return_exceptions=True,
-                )
+            # Different agents don't slow each other down, so test them side by side.
+            asked_by = "owner" if test.owned else "buyer"
+            results = await asyncio.gather(
+                *(
+                    self._in_turn(address, test.claim, test.job, asked_by, before is not None)
+                    for address in test.addresses
+                ),
+                return_exceptions=True,
+            )
             for address, report in zip(test.addresses, results, strict=True):
                 if isinstance(report, BaseException):
                     continue
@@ -282,7 +301,7 @@ class FrontDesk:
                     raise failure
             # Every pass goes on Scout's list. Fails don't until Scout can count them without naming
             # the agent: anyone could describe a rival wrongly and get it hidden from buyers.
-            follow_ups = []
+            follow_ups = [test.note] if test.note else []
             if not test.owned and len(passed) < len(reports):
                 follow_ups.append(FOR_BUYERS)
             if test.owned and any(not c.passed for r in reports.values() for c in r.checks):
@@ -302,6 +321,12 @@ class FrontDesk:
             if said:
                 self._reported[chat] = "".join(said)  # so they can ask about it
             self._finish(chat)
+
+    async def _in_turn(self, address: str, *test) -> Report:
+        # Two tests of one agent at once could slow it down and look like its fault.
+        turn = self._turns.setdefault(address, asyncio.Lock())
+        async with turn:
+            return await self._run_test(address, *test)
 
     def _finish(self, chat: Hashable):
         # Keep recent follow-ups without evicting a test that's still running.
@@ -332,11 +357,10 @@ class FrontDesk:
         turn = object()  # holds a place in the queue like any other customer
         self._busy.add(turn)
         try:
-            async with self._one_at_a_time:
-                results = await asyncio.gather(
-                    *(self._run_test(a, claim.strip()[:300], job, "buyer", False) for a in agents),
-                    return_exceptions=True,
-                )
+            results = await asyncio.gather(
+                *(self._in_turn(a, claim.strip()[:300], job, "buyer", False) for a in agents),
+                return_exceptions=True,
+            )
         finally:
             self._busy.discard(turn)
         untested = [a for a, r in zip(agents, results, strict=True) if isinstance(r, BaseException)]
