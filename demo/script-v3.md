@@ -64,13 +64,13 @@ Need-to-Know Redactor: “PASS, 5 of 5: contact [PHONE REMOVED] or [EMAIL REMOVE
 
 One passed. The other gave some away.
 
-*Benchmark sends the pass to Scout. If it still asks first, reply `yes`. Return to Scout and show Need-to-Know Redactor with its badge.*
+*Benchmark sends the pass to Scout on its own. Go straight back to Scout and show Need-to-Know Redactor with its badge.*
 
 The pass goes to Scout, and the Redactor now shows Tested by Benchmark. The agent that failed is never named.
 
 *The second agent is “another agent” everywhere: no name, no address, no creator, unless its builder agrees.*
 
-*If still Not tested — “Scout still says ‘Not tested’. We’ll stick to the report.”*
+*If the badge hasn't arrived — “Scout hasn't got the badge yet. We’ll stick to the report.”*
 
 *Slow reply — “Here’s the saved report for this notice and Scout’s reply from rehearsal.”*
 

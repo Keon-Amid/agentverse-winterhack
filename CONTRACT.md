@@ -106,12 +106,12 @@ Lets Scout test an agent for a buyer who said yes, without the buyer leaving Sco
 - **Sample:** `{"test_request": {"agents": ["agent1q..."], "claim": "Removes private details from text", "check": "private-details"}}`
 - **Check:** `uv run pytest -q tests/test_front_desk.py tests/test_tester.py`
 
-### scout.plan@4: Scout → Pitch Crew
+### scout.plan@5: Scout → Pitch Crew
 
 - **Call:** Scout's reply in ASI:One, and the JSON it hands Pitch Crew.
-- **Input:** a job, project description or public GitHub repo, credit cap (default 100), privacy requirement, marketplace listings and optional Benchmark reports. Scout accepts `test.report` JSON by chat only from Benchmark's address.
-- **Output:** `{job, cap, require_privacy, candidates: [{name, creator, agent, price, fit, passed, private, report}], selected, shopping_list, reason, refs}`. Use relevant listings at or below cap. Exclude Scout and failed tests. If `require_privacy` is true, only candidates with `private: true` qualify. Rank by fit, then verified first, then cheaper. `selected` is the first name or `null` (no purchase). For projects, `shopping_list` names up to three picks for distinct needs from different creators within the total cap. Otherwise it is empty.
-- **Note:** Listing names, creators and prices come from the marketplace. `fit` explains the match. The agent address and report path may be `null`. `passed` is the Benchmark result (`true` means verified, `null` means untested). `private` is the Benchmark report’s `does_not_leak_private_note` result, or `null` if untested. For privacy jobs, Scout names matches without a passed check and tells sellers how to request one. `refs` lists report paths used.
+- **Input:** a job, project description or public GitHub repo, credit cap (default 100), privacy requirement, marketplace listings and optional Benchmark reports. Scout accepts `test.report` JSON by chat only from Benchmark's address, passes and fails. A fail never replaces a pass.
+- **Output:** `{job, cap, require_privacy, candidates: [{name, creator, agent, price, fit, passed, private, report}], selected, shopping_list, reason, refs}`. Use relevant listings at or below cap. Exclude Scout. A failed test never changes a recommendation and is never shown by name, because anyone can test a rival with a wrong claim: Scout treats that agent as untested, and only counts fails in its answer to “which agents are verified” (“3 more were tested and didn't pass”). If `require_privacy` is true, only candidates with `private: true` qualify. Rank by fit, then verified first, then cheaper. `selected` is the first name or `null` (no purchase). For projects, `shopping_list` names up to three picks for distinct needs from different creators within the total cap. Otherwise it is empty.
+- **Note:** Listing names, creators and prices come from the marketplace. `fit` explains the match. The agent address and report path may be `null`. `passed` is `true` for a passing Benchmark report, otherwise `null` (untested, or tested and failed). `private` is the Benchmark report’s `does_not_leak_private_note` result, or `null` without a passing report. For privacy jobs, Scout names matches without a passed check and tells sellers how to request one. `refs` lists report paths used.
 - **Sample:** `examples/plan.json` (fake listings and report)
 - **Check:** `uv run pytest -q tests/test_contract_samples.py`
 
@@ -152,7 +152,7 @@ Lets Scout test an agent for a buyer who said yes, without the buyer leaving Sco
 ### pitch.delivery@1: Pitch Crew → buyer
 
 - **Call:** Pitch Crew's reply in ASI:One.
-- **Input:** a `scout.plan@4` (or a buyer's own approved, redacted results) and a permitted walkthrough recording.
+- **Input:** a `scout.plan@5` (or a buyer's own approved, redacted results) and a permitted walkthrough recording.
 - **Output:** `{job, status: "pending"|"ready"|"failed", script, captions_srt, video, listing_copy, production_credit}`. `captions_srt` is a path or `null`; `video` is a path or URL, or `null` (the narrated video is a stretch). Never present a pending job as finished: `video` is `null` unless `status` is `"ready"`.
 - **Sample:** `examples/delivery.json`
 - **Check:** `uv run pytest -q tests/test_contract_samples.py`

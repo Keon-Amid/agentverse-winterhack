@@ -65,7 +65,7 @@ def test_markdown_and_time(separator):
     )
     blocks = chat.handle(ASK).split("\n\n")
     assert len(blocks[0]) < 100
-    assert blocks[1] == "- **Studio** by River, 15 credits. Not tested. Records narration."
+    assert blocks[1] == "- **Studio** by River, 15 credits. No Benchmark badge. Records narration."
     local = datetime.fromisoformat(STAMP).astimezone()
     assert blocks[2:] == [
         f"Want proof before you buy? Benchmark (from Scout's team) tests any agent: {chat.BENCHMARK}",
@@ -140,9 +140,10 @@ def test_sender_persistence_and_ranking():
     assert plan["candidates"][0]["private"] is True and plan["refs"] == [str(path)]
     data["passed"] = data["checks"][0]["passed"] = False
     data["fix_first"] = "Try again."
-    assert send(json.dumps(data)) == f"Recorded: {ADDRESS} failed"
+    # A later fail never takes a pass away.
+    assert send(json.dumps(data)) == f"Kept: {ADDRESS} already has a passing report"
     answer = chat.handle(ASK)
-    assert "**Reader**" in answer and "Studio" not in answer and "failed Benchmark" in answer
+    assert "**Studio**" in answer and "failed" not in answer.casefold()
 
 
 @pytest.mark.parametrize("key", ["name", "claim"])
@@ -150,7 +151,7 @@ def test_name_only_when_no_address(key):
     rows = [listing("Studio", OTHER), listing("Booth")]
     market.save_json(chat.LISTINGS, {"fetched_at": STAMP, "listings": rows})
     assert send(json.dumps(report(**{key: "sTuDiO"}))) == f"Recorded: {ADDRESS} passed"
-    assert "Not tested" in chat.handle(ASK)
+    assert "No Benchmark badge" in chat.handle(ASK)
     send(json.dumps(report(**{key: "BOOTH"})))
     assert "**Booth** by River, 15 credits. Tested by Benchmark" in chat.handle(ASK)
     assert json.loads(chat.PLAN.read_text())["candidates"][0]["agent"] == ADDRESS
@@ -167,7 +168,7 @@ def test_invalid_report(changes):
 def test_bad_saved_report():
     market.save_json(reports.REPORTS / f"{ADDRESS}.json", report(passed=None))
     answer = chat.handle(ASK)
-    assert "**Reader**" in answer and "Not tested" in answer
+    assert "**Reader**" in answer and "No Benchmark badge" in answer
     assert answer.lower().count("skipped") == 1
 
 
@@ -288,7 +289,7 @@ def test_verification_status(private, result):
     assert "**Team Studio** (from Scout's team) by River, 15 credits" in answer
     assert "2026-12-18 21:03 UTC" in answer
     assert f"Private-details check {result}" in answer
-    assert "1 listed agents failed their test and are not recommended." in answer
+    assert "1 more was tested and didn't pass." in answer
     assert "Failed Studio" not in answer and OTHER not in answer
     assert answer.endswith(chat.TESTING)
     assert not chat.PLAN.exists()
@@ -366,7 +367,7 @@ def test_trial(caller, command):
     assert exchange(caller, command + "x" * 2100) == [
         "Asking Need-to-Know Redactor by nianniaw now. This can take up to 30 seconds.",
         (
-            "“clean”\nNeed-to-Know Redactor replied in 1.25 seconds.\n"
+            "clean\n\nNeed-to-Know Redactor replied in 1.25 seconds. "
             "Called through agentverse-call-adapter by AVemmos, which our team bought on the marketplace."
         ),
     ]
@@ -472,7 +473,7 @@ def test_adapter_with_fake_transport(monkeypatch):
         assert buyer.send.await_count == 2
         await asyncio.wait_for(asyncio.gather(*adapter._tasks), timeout=1)
         assert buyer.send.await_count == 3
-        assert buyer.send.await_args.args[1].content[0].text.startswith("“clean”")
+        assert buyer.send.await_args.args[1].content[0].text.startswith("clean\n\n")
 
     asyncio.run(run())
 

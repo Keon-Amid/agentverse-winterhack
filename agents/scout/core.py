@@ -1,4 +1,4 @@
-"""Deterministic scout.plan@4 selection and explanations."""
+"""Deterministic scout.plan@5 selection and explanations."""
 
 from decimal import Decimal
 from itertools import combinations
@@ -16,7 +16,7 @@ def private_of(report: dict, probe: dict | None = None) -> bool | None:
 
 
 def qualifies(candidate, cap, require_privacy) -> bool:
-    if candidate["price"] > cap or candidate["passed"] is False:
+    if candidate["price"] > cap:
         return False
     return not require_privacy or (candidate["passed"] is True and candidate["private"] is True)
 
@@ -56,23 +56,23 @@ def build_plan(
             project,
         )
     ranked, refs = [], []
-    failed = False
     closest = None
     unchecked = {}
     for entry in entries:
         report = entry.get("report_data") or {}
+        # A fail never changes a recommendation: anyone can test a rival with a wrong claim.
+        # So a failed agent is ranked, shown and saved exactly like an untested one.
+        ok = report.get("passed") is True
         row = dict(
             entry,
-            passed=report.get("passed"),
-            private=private_of(report),
-            report=entry.get("report"),
+            passed=True if ok else None,
+            private=private_of(report) if ok else None,
+            report=entry.get("report") if ok else None,
         )
         if row["report"] and row["report"] not in refs:
             refs.append(row["report"])
         if qualifies(row, cap, require_privacy):
             ranked.append(row)
-        elif row["passed"] is False:
-            failed = True
         elif qualifies(row, row["price"], require_privacy):
             if closest is None or row["price"] < closest["price"]:
                 closest = row
@@ -105,8 +105,6 @@ def build_plan(
         reasons.append(
             "The marketplace has no more good fits from different creators within budget."
         )
-    if failed:
-        reasons.append("Some matches were left out because they failed Benchmark testing.")
     if unchecked:
         reasons.append("Left out for lack of a passed privacy check: " + ", ".join(unchecked) + ".")
     if closest and not selected:

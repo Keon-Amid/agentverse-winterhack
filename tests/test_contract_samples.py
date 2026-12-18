@@ -1,4 +1,4 @@
-"""Contract tests for the examples/*.json samples of scout.plan@4 and pitch.delivery@1."""
+"""Contract tests for the examples/*.json samples of scout.plan@5 and pitch.delivery@1."""
 
 import json
 from pathlib import Path
@@ -18,7 +18,7 @@ def load(name):
 
 def test_plan_shape():
     plan = load("plan.json")
-    contract = (EXAMPLES.parent / "CONTRACT.md").read_text().split("### scout.plan@4")[1]
+    contract = (EXAMPLES.parent / "CONTRACT.md").read_text().split("### scout.plan@5")[1]
     assert json.loads(contract.split("```json")[1].split("```")[0]) == plan
     assert set(plan) == {
         "job",
@@ -75,7 +75,7 @@ def test_rule_edges():
     checked = {**base, "passed": True, "private": True}
     assert qualifies(checked, 10, True)
     assert not qualifies({**checked, "price": 11}, 10, True)
-    assert not qualifies({**base, "passed": False}, 50, False)
+    assert qualifies({**base, "passed": False}, 50, False)
     assert not qualifies({**base, "private": False}, 50, True)
     assert qualifies({**base, "private": False}, 50, False)
 

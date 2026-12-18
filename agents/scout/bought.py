@@ -151,7 +151,7 @@ class Purchases:
         try:
             result = await self.ask(agent, "summary" if agent == MEMORY else prompt, 30)
             if result.ok and result.text:
-                answer = f"“{result.text[:1500]}”\n{agent.name} replied in {result.seconds:g} seconds.\n{CREDIT}"
+                answer = f"{result.text[:1500].strip()}\n\n{agent.name} replied in {result.seconds:g} seconds. {CREDIT}"
         except Exception:  # noqa: BLE001
             logger.warning("Marketplace trial failed for %s", agent.name)
         try:
@@ -162,7 +162,11 @@ class Purchases:
     async def record(self, report, listings):
         try:
             row = next((r for r in listings if mentions(r, report["agent"])), None)
-            if not row or not await asyncio.to_thread(reserve, report):
+            if (
+                not row
+                or report["passed"] is not True
+                or not await asyncio.to_thread(reserve, report)
+            ):
                 return
             privacy = {True: "passed", False: "failed", None: "not run"}[private_of(report)]
             verdict = "passed" if report["passed"] else "failed"

@@ -132,7 +132,9 @@ def _verification_status():
     if tested:
         lines += ["", "Tested by Benchmark (a buyer asked for the test, and it passed)", *tested]
     if failed:
-        lines.append(f"{failed} listed agents failed their test and are not recommended.")
+        more = " more" if verified or tested else ""
+        verb = "was" if failed == 1 else "were"
+        lines.append(f"{failed}{more} {verb} tested and didn't pass.")
     return "\n".join([*lines, TESTING])
 
 
@@ -159,8 +161,10 @@ async def _record(text, sender, purchases=None):
         kept = _reports.get(report["agent"]) or {}
         if kept.get("requested_by") == "owner" and report.get("requested_by") != "owner":
             return f"Kept: {report['agent']} already has a report its owner asked for"
+        if kept.get("passed") is True and report["passed"] is not True:
+            return f"Kept: {report['agent']} already has a passing report"
         await asyncio.to_thread(save_json, path, report)
-        if purchases and _reports.get(report["agent"]) != report:
+        if purchases and report["passed"] is True and _reports.get(report["agent"]) != report:
             purchases.spawn(purchases.record(report, _snapshot["listings"]))
         _reports[report["agent"]] = report
         _skipped_reports.discard(report["agent"])
@@ -190,6 +194,9 @@ def _lookup(name, listings):
     return None
 
 
+NO_BADGE = "No Benchmark badge"
+
+
 def _badge(passed, report=None):
     """Owner-requested passes are Verified; a pass a buyer asked for is Tested."""
     if passed is not True:
@@ -200,7 +207,8 @@ def _badge(passed, report=None):
 
 def _details(row, answered):
     passed = (row.get("report_data") or {}).get("passed")
-    status = {False: "Failed Benchmark", None: "Not tested by Benchmark"}
+    # Same words for untested and failed: Scout never shows a fail by name.
+    status = {False: NO_BADGE, None: NO_BADGE}
     status[True] = _badge(True, row.get("report_data"))
     blocks = [
         (
@@ -245,7 +253,7 @@ def _reply(request, plan, listings, fetched, skipped, *, general=False):
         blocks.append(f"{intro}. {summary}")
     labels = {(row["name"], row["creator"]): team_label(row) for row in listings}
     for c in picks:
-        badge = _badge(c["passed"], _reports.get(c.get("agent") or "")) or "Not tested"
+        badge = _badge(c["passed"], _reports.get(c.get("agent") or "")) or NO_BADGE
         name = _short_name(c["name"])
         label = labels[c["name"], c["creator"]]
         creator = " ".join(c["creator"].split())[:35]
@@ -265,7 +273,9 @@ def _reply(request, plan, listings, fetched, skipped, *, general=False):
         if not general and len(reasons) == 1 + int(request.project):
             need = re.sub(
                 r"^(?:(?:i|we) (?:need|want) )?(?:an? (?:agent|tool) (?:that |to )?)?",
-                "", request.job, flags=re.IGNORECASE,
+                "",
+                request.job,
+                flags=re.IGNORECASE,
             )
             need = " ".join(need.split()[:12]).strip(" ,.!?")
             reasons[0] = f"I recommend no purchase. No marketplace listing does this: {need}."
