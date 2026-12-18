@@ -321,7 +321,10 @@ def _real_quote(quote: str, reply: str) -> str:
     return quote if len(quote) <= EVIDENCE_LENGTH else quote[:EVIDENCE_LENGTH].rstrip() + "…"
 
 
-async def ask_asi_one(instructions: str, data: dict, schema: dict) -> dict:
+async def ask_asi_one(
+    instructions: str, data: dict, schema: dict, timeout: float = MODEL_TIMEOUT_SECONDS
+) -> dict:
+    """`timeout` is per try. Pitch Crew passes a longer one: a page of scenes takes a while."""
     key = os.environ.get("ASI_ONE_API_KEY")
     if not key:
         raise ScoringError("ASI_ONE_API_KEY is missing from .env.")
@@ -342,7 +345,7 @@ async def ask_asi_one(instructions: str, data: dict, schema: dict) -> dict:
         try:
             async with (
                 aiohttp.ClientSession(
-                    timeout=aiohttp.ClientTimeout(total=MODEL_TIMEOUT_SECONDS)
+                    timeout=aiohttp.ClientTimeout(total=timeout)
                 ) as session,
                 session.post(
                     ASI_ONE_URL, json=body, headers={"Authorization": f"Bearer {key}"}

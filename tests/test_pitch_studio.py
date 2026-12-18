@@ -85,6 +85,110 @@ def test_records_and_exports_a_take_in_sync(tmp_path):
     assert beep == pytest.approx(1, abs=0.1)
 
 
+def patch(path, at, x, y, size):
+    """The grey levels of one square of one frame."""
+    return subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-ss", str(at), "-i", str(path), "-frames:v", "1",
+         "-vf", f"crop={size}:{size}:{x}:{y},format=gray", "-f", "rawvideo", "-"],
+        capture_output=True, check=True,
+    ).stdout  # fmt: skip
+
+
+def apart(a, b):
+    return sum(abs(x - y) for x, y in zip(a, b, strict=True)) / len(a)
+
+
+def can_encode(codec):
+    if not shutil.which("ffmpeg"):
+        return False
+    found = subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-encoders"],
+        capture_output=True, text=True, check=True,
+    )  # fmt: skip
+    return f" {codec} " in found.stdout
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(
+    "kind, codecs",
+    [("webm", ["-c:v", "libvpx", "-c:a", "libopus"]), ("mp4", ["-c:v", "libx264", "-c:a", "aac"])],
+)
+def test_puts_the_camera_in_the_chosen_corner_in_sync(tmp_path, kind, codecs):
+    if not can_encode(codecs[1]):
+        pytest.skip(f"this ffmpeg can't write {kind}")
+    media(tmp_path / "v.mp4", "color=c=blue:size=640x360:rate=10:duration=4")
+    # The recorder ran for 1.5 s before the video moved. 1 s into the video the camera's picture
+    # turns white and a beep starts.
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-y",
+         "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=5,drawbox=c=white:t=fill:enable='gte(t,2.5)'",
+         "-f", "lavfi", "-i", "aevalsrc='0.5*sin(2*PI*440*t)*gte(t,2.5)':d=5",
+         *codecs, "-pix_fmt", "yuv420p", "-b:a", "128k", str(tmp_path / f"cam.{kind}")],
+        check=True,
+    )  # fmt: skip
+    media(tmp_path / "a.wav", "aevalsrc='0.5*sin(2*PI*440*t)*gte(t,2.5)':d=5")
+
+    async def scenario():
+        async with TestClient(TestServer(make_app(tmp_path / "out"))) as client:
+            form = FormData({"script": "Hello from the booth."})
+            form.add_field("video", (tmp_path / "v.mp4").read_bytes(), filename="v.mp4")
+            base = f"/api/projects/{(await (await client.post('/api/projects', data=form)).json())['id']}"
+            take = await client.post(
+                f"{base}/takes?offset=1.5",
+                data=(tmp_path / f"cam.{kind}").read_bytes(),
+                headers={"Content-Type": f"video/{kind}"},
+            )
+            assert take.status == 201, await take.text()
+            assert (await take.json())["camera"] is True
+            plain = await client.post(
+                f"{base}/takes?offset=1.5",
+                data=(tmp_path / "a.wav").read_bytes(),
+                headers={"Content-Type": "audio/wav"},
+            )
+            assert "camera" not in await plain.json()
+            assert (
+                await client.post(f"{base}/export", json={"take": 1, "corner": "x"})
+            ).status == 400
+            for name, asked in [
+                ("tl", {"take": 1, "corner": "tl"}),
+                ("br", {"take": 1}),  # bottom right when no corner is given
+                ("voice", {"take": 2, "corner": "tl"}),
+            ]:
+                done = await client.post(f"{base}/export", json=asked)
+                assert done.status == 200, await done.text()
+                video = await client.get((await done.json())["video"])
+                (tmp_path / f"{name}.mp4").write_bytes(await video.read())
+
+    asyncio.run(scenario())
+    # In a 640 wide video the circle is 140 across, 16 from the edges.
+    corners = {"tl": (16, 16), "br": (484, 204)}
+    source = {at: patch(tmp_path / "v.mp4", 0.5, *at, 140) for at in corners.values()}
+    for name, other in [("tl", "br"), ("br", "tl")]:
+        final = tmp_path / f"{name}.mp4"
+        assert apart(patch(final, 0.5, *corners[name], 140), source[corners[name]]) > 20
+        assert apart(patch(final, 0.5, *corners[other], 140), source[corners[other]]) < 2
+        # A circle, not a square: the very corner of its box still shows the video.
+        assert apart(patch(final, 0.5, *corners[name], 12), source[corners[name]][:144]) < 2
+        # The picture is trimmed like the sound: white 1 s in, not before.
+        middle = [c + 50 for c in corners[name]]
+        assert min(patch(final, 1.2, *middle, 40)) > 200
+        assert min(patch(final, 0.8, *middle, 40)) < 200
+        log = subprocess.run(
+            ["ffmpeg", "-nostdin", "-i", final, "-af", "silencedetect=n=-30dB:d=0.5", "-f", "null", "-"],
+            capture_output=True, text=True, check=True,
+        ).stderr  # fmt: skip
+        assert float(log.split("silence_end: ")[1].split()[0]) == pytest.approx(1, abs=0.1)
+    # A take with no camera exports as it always did: no circle, the video's own frame rate.
+    for at in corners.values():
+        assert apart(patch(tmp_path / "voice.mp4", 0.5, *at, 140), source[at]) < 2
+    rate = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate",
+         "-of", "csv=p=0", tmp_path / "voice.mp4"],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    assert rate.strip() == "10/1"
+
+
 @needs_ffmpeg
 def test_rejects_a_file_that_is_not_a_video(tmp_path):
     async def scenario():

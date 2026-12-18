@@ -1,4 +1,5 @@
 import asyncio
+import json
 import shutil
 import subprocess
 
@@ -7,7 +8,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from agents.pitch import agent, share, studio
 from agents.pitch.agent import Desk, Later
-from agents.pitch.maker import MAX_SCENES, write_scenes
+from agents.pitch.maker import CHUNK, write_scenes
 from agents.pitch.media import MediaError
 from agents.pitch.studio import make_app, save_draft
 
@@ -20,18 +21,27 @@ class Writer:
 
     def __init__(self):
         self.asked = []
+        self.lengths = []
         self.fail: Exception | None = None
         self.hold: asyncio.Event | None = None
 
-    async def __call__(self, chat, scenes, ask):
+    async def __call__(self, chat, scenes, ask, seconds=None):
         self.asked.append((chat, scenes))
+        self.lengths.append(seconds)
         if self.hold:
             await self.hold.wait()
         if self.fail:
             raise self.fail
         opening = "Agents are a gamble." if scenes else "Buying an agent is a gamble."
         says = [opening, "Scout tests first."]
-        new = [{"say": s, "picture": f"Picture {n}.", "seconds": 4} for n, s in enumerate(says, 1)]
+        if seconds and seconds > 60:  # a long video: many scenes with long picture notes
+            says = [f"Point number {n} of the long cut is made here." for n in range(seconds // 9)]
+        picture = "A long description of the shot that goes on about light and camera moves. " * 4
+        new = [
+            {"say": say, "picture": f"Picture {n}. {picture if len(says) > 2 else ''}".strip(),
+             "seconds": 9 if len(says) > 2 else 4}
+            for n, say in enumerate(says, 1)
+        ]  # fmt: skip
         return new, f"Cut {len(self.asked)}."
 
 
@@ -165,7 +175,7 @@ def test_remembers_each_video_across_a_restart(tmp_path):
 
 def test_the_link_opens_the_same_scenes_in_the_real_studio(tmp_path):
     async def model(instructions, data, schema):
-        blank = {f"{part}_{n}": "" for n in range(1, MAX_SCENES + 1) for part in ("say", "picture")}
+        blank = {f"{part}_{n}": "" for n in range(1, CHUNK + 1) for part in ("say", "picture")}
         return {
             **blank,
             "note": "Here's a first cut.",
@@ -246,14 +256,30 @@ def test_films_once_per_chat_and_sends_the_link():
     asyncio.run(run())
 
 
+def test_commands_work_with_the_agents_address_in_front():
+    me = "@agent1qgxpktueh45094jd845deymtqzpepq8wdcnx605uaseq4a3gvu4svqa9eze"
+    writer = Writer()
+
+    async def run():
+        desk = Desk(writer, no_model, film=fake_film)
+        await desk.answer("buyer", f"{me} {PROJECT}")
+        assert "captions.srt" in await desk.answer("buyer", f"{me} captions")
+        filming = await desk.answer("buyer", f"{me} film it")
+        assert isinstance(filming, Later)
+        assert "https://v.example/v/0123456789ab" in await filming.later
+
+    asyncio.run(run())
+    assert len(writer.asked) == 1 and me not in str(writer.asked)
+
+
 def test_filming_needs_scenes_and_a_public_place_to_watch():
     assert talk(Desk(Writer(), no_model, film=fake_film), "film it") == [agent.NO_DRAFT]
     draft, reply = talk(Desk(Writer(), no_model), PROJECT, "film it")
     assert reply == agent.NOT_OPEN and "film it" not in draft
 
 
-def test_a_failed_film_can_be_tried_again_and_the_total_is_capped(monkeypatch):
-    monkeypatch.setattr(agent, "MAX_FILMS", 1)
+def test_a_failed_film_can_be_tried_again_and_total_seconds_are_capped(monkeypatch):
+    monkeypatch.setattr(agent, "MAX_FILMED_SECONDS", 12)  # room for one 8-second video
     fail = [True]
 
     async def film(chat, scenes):
@@ -274,10 +300,21 @@ def test_a_failed_film_can_be_tried_again_and_the_total_is_capped(monkeypatch):
     asyncio.run(run())
 
 
+def test_a_long_video_is_script_only(monkeypatch):
+    async def film(chat, scenes):
+        raise AssertionError("a long video must never be filmed from chat")
+
+    desk = Desk(Writer(), no_model, film=film)
+    draft, refused = talk(desk, f"{PROJECT} Make it 3 minutes.", "film it")
+    assert "up to 45 seconds from chat, so this one is script and captions only" in draft
+    assert "Say **film it**" not in draft
+    assert "this video runs 3 minutes" in refused and "make it 45 seconds" in refused
+
+
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg isn't installed")
 def test_film_it_ends_on_a_page_anyone_can_watch(tmp_path):
     async def model(instructions, data, schema):
-        blank = {f"{part}_{n}": "" for n in range(1, MAX_SCENES + 1) for part in ("say", "picture")}
+        blank = {f"{part}_{n}": "" for n in range(1, CHUNK + 1) for part in ("say", "picture")}
         return {
             **blank,
             "note": "Here's a first cut.",
@@ -332,3 +369,94 @@ def test_film_it_ends_on_a_page_anyone_can_watch(tmp_path):
     page, status, kind = asyncio.run(run())
     assert "Buying an agent is a gamble." in page and "No voice yet" in page
     assert status == 200 and kind == b"ftyp" and Camera.filmed == 2
+
+
+@pytest.mark.parametrize(
+    ("text", "seconds"),
+    [
+        ("3 minutes", 180),
+        ("make it 90 seconds", 90),
+        ("2 min please", 120),
+        ("1:30", 90),
+        ("Make it a minute and a half", 90),
+        ("keep it to 45s", 45),
+        ("1 minute 30 seconds", 90),
+        ("Half a minute", 30),
+        (f"{PROJECT} It should be about two minutes long.", 120),
+        (f"{PROJECT} I want a 3-minute video for the judges tonight.", 180),
+        (f"{PROJECT} It answers in 5 seconds and saves teams 10 minutes a day.", None),
+        ("Open with the problem and make the ending warmer", None),
+    ],
+)
+def test_reads_the_length_a_customer_asks_for(text, seconds):
+    assert agent.read_length(text) == seconds
+
+
+def test_a_new_video_is_short_and_asks_how_long_it_should_be():
+    writer = Writer()
+    (reply,) = talk(Desk(writer, no_model), PROJECT)
+    assert writer.lengths == [None]
+    assert "This video runs 8 seconds. How long do you want it?" in reply
+    assert (
+        'How long do you want it? Say a length like "make it 3 minutes", up to 3 minutes.' in reply
+    )
+
+
+def test_a_length_is_passed_on_once_and_the_reply_says_how_long_it_runs():
+    writer = Writer()
+    desk = Desk(writer, no_model)
+    _, long, change = talk(desk, PROJECT, "make it 3 minutes", CHANGE)
+    assert writer.lengths == [None, 180, None]  # a later change keeps the length it has
+    assert long.startswith("**Your demo video, draft 2** (20 scenes, 3 minutes)")
+    assert "How long do you want it" not in long and "How long do you want it" not in change
+
+
+def test_a_three_minute_video_still_fits_one_message():
+    (reply,) = talk(Desk(Writer(), no_model), f"{PROJECT} Make it 3 minutes.")
+    assert len(reply) <= agent.MAX_REPLY
+    assert "**20. 2:51** “Point number 19 of the long cut is made here.”" in reply
+    assert "…*" in reply and "goes on about light and camera moves. A long" not in reply
+
+
+def test_drops_picture_notes_when_even_short_ones_do_not_fit(monkeypatch):
+    monkeypatch.setattr(agent, "MAX_REPLY", 2600)
+    (reply,) = talk(Desk(Writer(), no_model), f"{PROJECT} Make it 3 minutes.")
+    assert "On screen" not in reply and "I left out the picture notes" in reply
+    assert "**20. 2:51**" in reply and "Say **captions**" in reply
+
+
+def test_lengths_outside_the_range_are_pulled_in_and_said_so():
+    writer = Writer()
+    desk = Desk(writer, no_model)
+    _, reply = talk(desk, PROJECT, "make it 10 minutes")
+    assert writer.lengths[-1] == 180
+    assert "I make videos from 15 seconds to 3 minutes, so I aimed for 3 minutes." in reply
+
+
+def test_a_length_given_before_the_description_is_kept():
+    writer = Writer()
+    noted, reply = talk(Desk(writer, no_model), "2 minutes", PROJECT)
+    assert noted == agent.LENGTH_NOTED.format(length="2 minutes")
+    assert writer.lengths == [120] and "13 scenes" in reply
+
+
+def test_an_older_writer_without_lengths_still_works():
+    asked = []
+
+    async def old_writer(chat, scenes, ask):
+        asked.append(chat)
+        return [{"say": "Scout tests first.", "picture": "Picture.", "seconds": 4}], "Cut."
+
+    first, second = talk(Desk(old_writer, no_model), PROJECT, "make it 3 minutes")
+    assert len(asked) == 2 and "How long do you want it" not in first
+    assert "I can't change the length yet, so this runs 4 seconds." in second
+
+
+def test_remembers_filmed_seconds_from_before_they_were_counted(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent, "MAX_FILMED_SECONDS", 12)
+    memory = tmp_path / "chats.json"
+    old = {"a|1": {"chat": [], "changes": 1, "film": "https://v.example/v/0123456789ab",
+                   "scenes": [{"say": "One.", "picture": "P.", "seconds": 8}]}}  # fmt: skip
+    memory.write_text(json.dumps(old))
+    desk = Desk(Writer(), no_model, memory=memory, film=fake_film)
+    assert talk(desk, PROJECT, "film it", chat="b|1")[1] == agent.SOLD_OUT

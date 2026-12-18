@@ -15,7 +15,7 @@ from dotenv import load_dotenv
 from agents.pitch import maker, repo
 from agents.pitch.media import MediaError, lay_voice, mix, video_seconds
 from agents.pitch.timing import as_json, time_script, to_srt
-from agents.scoring import AskModel, ScoringError, ask_asi_one
+from agents.scoring import AskModel, ScoringError
 
 PAGE = Path(__file__).with_name("studio.html")
 MAKER_PAGE = Path(__file__).with_name("maker.html")
@@ -23,8 +23,12 @@ DEFAULT_ROOT = Path("out/pitch")
 PORT = 8010
 MAX_UPLOAD = 1024**3
 VIDEO_TYPES = {".mp4", ".mov", ".webm", ".m4v"}
-AUDIO_TYPES = {"audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg", "audio/wav": "wav"}
+AUDIO_TYPES = {
+    "audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg", "audio/wav": "wav",
+    "video/webm": "webm", "video/mp4": "mp4",  # the camera and the voice in one file
+}  # fmt: skip
 MAX_MESSAGE = 4000
+AT_ONCE = 4
 MAX_SPOKEN_LINES = 12  # each line read by the AI voice is one paid request
 ROOT = web.AppKey("root", Path)
 ASK = web.AppKey("ask", object)
@@ -111,6 +115,8 @@ async def add_take(request: web.Request) -> web.Response:
         raise web.HTTPBadRequest(text="The recording is empty.")
     project = load(path)
     take = {"file": f"take-{len(project['takes']) + 1}.{kind}", "offset": offset}
+    if request.content_type.startswith("video/"):
+        take["camera"] = True
     (path / take["file"]).write_bytes(audio)
     project["takes"].append(take)
     save(path, project)
@@ -158,16 +164,19 @@ async def ai_voice(request: web.Request) -> web.Response:
 async def export(request: web.Request) -> web.Response:
     path = folder(request)
     project = load(path)
-    number = (await request.json()).get("take")
+    asked = await request.json()
+    number, corner = asked.get("take"), asked.get("corner", "br")
     if not isinstance(number, int) or not 1 <= number <= len(project["takes"]):
         raise web.HTTPBadRequest(text="Record a take first.")
+    if corner not in ("tl", "tr", "bl", "br"):
+        raise web.HTTPBadRequest(text="Pick a corner for the camera: tl, tr, bl or br.")
     take = project["takes"][number - 1]
     _, words = time_script(project["script"], project["seconds"])
     srt = path / "captions.srt"
     srt.write_text(to_srt(words))
     await mix(
         path / project["video"], path / take["file"], take["offset"], project["seconds"],
-        srt, path / "final.mp4",
+        srt, path / "final.mp4", corner if take.get("camera") else None,
     )  # fmt: skip
     media = f"/media/{path.name}"
     return web.json_response({"video": f"{media}/final.mp4", "captions": f"{media}/captions.srt"})
@@ -195,7 +204,7 @@ def save_draft(chat: list[dict], scenes: list[dict], root: Path = DEFAULT_ROOT) 
     """
     path = root / "drafts" / secrets.token_hex(6)
     path.mkdir(parents=True)
-    draft = {"chat": chat, "scenes": scenes, "spent": 0.0, "film": None}
+    draft = {"chat": chat, "scenes": scenes, "spent": 0.0, "film": None, "look": maker.DEFAULT_LOOK}
     (path / "draft.json").write_text(json.dumps(draft, indent=2))
     return f"http://127.0.0.1:{PORT}/make#{path.name}"
 
@@ -214,6 +223,7 @@ class Draft:
         if new:
             self.path.mkdir(parents=True)
             self.data = {"chat": [], "scenes": [], "spent": 0.0, "film": None}
+            self.data["look"] = maker.DEFAULT_LOOK
         elif re.fullmatch(r"[0-9a-f]{12}", name) and (self.path / "draft.json").is_file():
             self.data = json.loads((self.path / "draft.json").read_text())
         else:
@@ -236,46 +246,76 @@ class Draft:
         scenes = []
         for scene in self.data["scenes"]:
             ready = ("own" in scene or "still" in scene) and (
-                self.path / maker.clip_name(scene)
+                self.path / maker.clip_name(scene, self.look)
             ).is_file()
             scenes.append({
                 "say": scene["say"], "picture": scene["picture"], "seconds": scene["seconds"],
                 "own": "own" in scene,
                 "still": f"{base}/{scene['still']}" if "still" in scene else None,
-                "clip": f"{base}/{maker.clip_name(scene)}" if ready else None,
+                "clip": f"{base}/{maker.clip_name(scene, self.look)}" if ready else None,
             })  # fmt: skip
         return web.json_response({
             "id": self.path.name, "chat": self.data["chat"], "scenes": scenes,
             "spent": round(self.data["spent"], 4), "film": self.data["film"],
-            "price": maker.price(self.path, self.data["scenes"]),
+            "price": maker.price(self.path, self.data["scenes"], self.look),
+            "look": self.look,
+            "prices": {
+                look: maker.price(self.path, self.data["scenes"], look) for look in maker.LOOKS
+            },
+            "seconds": sum(scene["seconds"] for scene in self.data["scenes"]),
         })  # fmt: skip
 
+    @property
+    def look(self) -> str:
+        # A video filmed before looks existed was filmed the standard way.
+        return self.data.get("look") or ("standard" if self.data["film"] else maker.DEFAULT_LOOK)
+
     async def draw(self, runware: maker.Runware) -> None:
-        """A still for every scene that has none. Finished ones are kept if another fails."""
+        """A still for every scene that has none. Finished ones are kept if another fails.
 
-        async def one(scene: dict) -> None:
+        Scenes that share a character are drawn from the first one's picture, so the character
+        looks the same. Those first ones are drawn first.
+        """
+        scenes = self.data["scenes"]
+        models = maker.models_for(scenes)
+
+        async def one(n: int) -> None:
             name = f"still-{secrets.token_hex(6)}.jpg"
-            cost = await runware.still(scene["picture"], self.path / name)
+            model = scenes[models[n]].get("still") if models[n] is not None else None
+            like = self.path / model if model else None
+            extra = (like,) if like else ()
+            cost = await runware.still(scenes[n]["picture"], self.path / name, *extra)
             self.data["spent"] += cost  # on its own line: other scenes add theirs while we wait
-            scene["still"] = name
+            scenes[n]["still"] = name
 
-        await self._all(one(s) for s in self.data["scenes"] if "still" not in s and "own" not in s)
+        blank = [n for n, s in enumerate(scenes) if "still" not in s and "own" not in s]
+        await self._all(one(n) for n in blank if models[n] is None)
+        await self._all(one(n) for n in blank if models[n] is not None)
 
     async def film(self, runware: maker.Runware) -> None:
         async def one(scene: dict) -> None:
+            extra = () if self.look == maker.DEFAULT_LOOK else (self.look,)
             cost = await runware.film(
                 scene["picture"],
                 self.path / scene["still"],
                 scene["seconds"],
-                self.path / maker.clip_name(scene),
+                self.path / maker.clip_name(scene, self.look),
+                *extra,
             )
             self.data["spent"] += cost
 
-        waiting = {maker.clip_name(s): s for s in self.data["scenes"]}
+        waiting = {maker.clip_name(s, self.look): s for s in self.data["scenes"]}
         await self._all(one(s) for name, s in waiting.items() if not (self.path / name).is_file())
 
     async def _all(self, jobs) -> None:
-        results = await asyncio.gather(*jobs, return_exceptions=True)
+        """A few at a time: a 3-minute video is over 20 scenes, and Runware limits how many run."""
+        room = asyncio.Semaphore(AT_ONCE)
+
+        async def turn(job):
+            async with room:
+                return await job
+
+        results = await asyncio.gather(*(turn(job) for job in jobs), return_exceptions=True)
         self.save()
         for result in results:
             if isinstance(result, BaseException):
@@ -284,13 +324,21 @@ class Draft:
 
 async def tell(request: web.Request) -> web.Response:
     """Start a draft, or change one: the customer says what they want in plain words."""
-    text = str((await request.json()).get("text", "")).strip()
+    body = await request.json()
+    text = str(body.get("text", "")).strip()
     if not 0 < len(text) <= MAX_MESSAGE:
         raise web.HTTPBadRequest(text=f"Write something, up to {MAX_MESSAGE} characters.")
+    seconds = body.get("seconds")
+    if seconds is not None and not (
+        isinstance(seconds, int) and maker.MIN_TOTAL_SECONDS <= seconds <= maker.MAX_TOTAL_SECONDS
+    ):
+        raise web.HTTPBadRequest(text="Pick a length from 15 seconds to 3 minutes.")
     with Draft(request, new="id" not in request.match_info) as draft:
         told = await request.app[READ](text)
         chat = [*draft.data["chat"], {"from": "customer", "text": told}]
-        scenes, note = await maker.write_scenes(chat, draft.data["scenes"], request.app[ASK])
+        scenes, note = await maker.write_scenes(
+            chat, draft.data["scenes"], request.app[ASK], seconds
+        )
         draft.data.update(chat=[*chat, {"from": "crew", "text": note}], scenes=scenes, film=None)
         draft.save()
         try:
@@ -336,15 +384,20 @@ async def own_clip(request: web.Request) -> web.Response:
 
 async def film(request: web.Request) -> web.Response:
     """Film what isn't filmed yet, join it, and open it in the voice booth as a new project."""
+    look = (await request.json() if request.can_read_body else {}).get("look")
+    if look is not None and look not in maker.LOOKS:
+        raise web.HTTPBadRequest(text="Pick a quality from the list.")
     with Draft(request) as draft:
         scenes = draft.data["scenes"]
         if not scenes:
             raise web.HTTPBadRequest(text="Describe your video first.")
+        if look:
+            draft.data["look"] = look
         await draft.draw(request.app[RUNWARE])
         await draft.film(request.app[RUNWARE])
         path = request.app[ROOT] / secrets.token_hex(6)
         path.mkdir()
-        seconds = await maker.cut(draft.path, scenes, path / "source.mp4")
+        seconds = await maker.cut(draft.path, scenes, path / "source.mp4", draft.look)
         script = maker.script_for(scenes)
         save(path, {"video": "source.mp4", "seconds": seconds, "script": script, "takes": []})
         draft.data["film"] = path.name
@@ -382,7 +435,7 @@ async def plain_errors(request: web.Request, handler):
 
 def make_app(
     root: Path = DEFAULT_ROOT,
-    ask: AskModel = ask_asi_one,
+    ask: AskModel = maker.ask_patiently,
     runware: maker.Runware | None = None,
     read=repo.with_repo,
 ) -> web.Application:

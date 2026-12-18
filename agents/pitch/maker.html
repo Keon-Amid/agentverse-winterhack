@@ -66,7 +66,16 @@ main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; max-widt
 .composer { display: grid; gap: 8px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel) }
 .composer:focus-within { border-color: var(--focus) }
 .composer textarea { resize: none; min-height: 132px; border: 0; background: none; padding: 10px 12px }
-.composer .row { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap }
+.composer .row { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; padding: 0 6px 6px }
+#length { display: flex; flex-wrap: wrap; gap: 4px; padding: 0; border: 0; min-width: 0 }
+#length legend { padding: 0 0 6px; color: var(--dim); font-size: 14px }
+#length label { position: relative; cursor: pointer }
+#length input { position: absolute; inset: 0; opacity: 0; cursor: pointer }
+#length span { display: block; padding: 7px 11px; border: 1px solid var(--line); border-radius: 8px; color: var(--dim); font-size: 14px; white-space: nowrap }
+#length label:hover span { color: var(--text) }
+#length input:checked + span { border-color: var(--text); color: var(--text); background: var(--raised) }
+#length input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px }
+#send { margin-left: auto }
 #said { color: var(--dim) }
 #next { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line) }
 #next .btn { min-height: 44px }
@@ -120,8 +129,17 @@ div.frame { border: 1px dashed var(--line) }
     </div>
     <p id="said" role="status" hidden></p>
     <form id="ask" class="composer">
-      <textarea id="text" required maxlength="4000" aria-label="Your message" placeholder="What does it do, who is it for, and why should they care?"></textarea>
-      <div class="row"><button class="btn main" id="send">Write the scenes</button></div>
+      <textarea id="text" maxlength="4000" aria-label="Your message" placeholder="What does it do, who is it for, and why should they care?"></textarea>
+      <div class="row">
+        <fieldset id="length">
+          <legend>How long should it be?</legend>
+          <label><input type="radio" name="seconds" value="30" checked><span>30 sec</span></label>
+          <label><input type="radio" name="seconds" value="60"><span>1 min</span></label>
+          <label><input type="radio" name="seconds" value="120"><span>2 min</span></label>
+          <label><input type="radio" name="seconds" value="180"><span>3 min</span></label>
+        </fieldset>
+        <button class="btn main" id="send">Write the scenes</button>
+      </div>
     </form>
     <div id="next" hidden>
       <button class="btn main" id="draw" type="button" hidden>Draw the pictures</button>
@@ -135,6 +153,9 @@ div.frame { border: 1px dashed var(--line) }
 const $ = id => document.getElementById(id)
 let draft = null, busy = false
 const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el }
+const spoken = s => s < 60 ? `${s}-second` : `${s / 60}-minute`
+// Picking a length that is clearly different from the video's length means "write it again".
+const resized = seconds => !!draft && Math.abs(seconds - draft.seconds) > Math.max(6, draft.seconds * .2)
 const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 async function api(path, options) {
@@ -190,14 +211,16 @@ function show() {
     $('said').hidden = !last; $('said').textContent = last?.text ?? ''
     $('text').placeholder = 'What should change? "Open with the problem", "set scene 2 at night"'
     $('send').textContent = 'Change it'; $('send').classList.remove('main')
+    $('length').firstElementChild.textContent = `Length: ${clock(draft.seconds)}. Pick another to rewrite it.`
     $('board').hidden = $('fresh').hidden = false; $('intro').hidden = true
     const blank = draft.scenes.some(s => !s.still && !s.own)
     $('next').hidden = !blank && !!draft.film
     $('draw').hidden = !blank
     $('shoot').hidden = blank || !!draft.film
-    $('shoot').textContent = draft.price ? `Film it (about $${draft.price.toFixed(2)})` : 'Put it together (free)'
+    const cost = draft.price
+    $('shoot').textContent = cost ? `Film it (about $${cost.toFixed(2)})` : 'Put it together (free)'
     $('cost').textContent = blank ? 'Pictures cost less than a cent each.'
-      : 'Filming takes about a minute. Scenes you already filmed are reused, so a change only pays for what changed.'
+      : `Filming takes ${draft.seconds > 60 ? 'several minutes' : 'about a minute'}. Scenes you already filmed are reused, so a change only pays for what changed.`
     $('film').hidden = !draft.film
     if (draft.film) {
       const src = `/media/${draft.film}/source.mp4`
@@ -210,13 +233,15 @@ function show() {
 
 $('ask').onsubmit = async event => {
   event.preventDefault()
-  const text = $('text').value.trim()
-  if (text && await work(draft ? 'Making that change…' : 'Writing and drawing your scenes. This takes about half a minute…',
-    () => post(draft ? `/api/drafts/${draft.id}/chat` : '/api/drafts', { text }))) $('text').value = ''
+  const seconds = +new FormData($('ask')).get('seconds'), longer = resized(seconds)
+  const text = $('text').value.trim() || (longer ? `Make it about ${spoken(seconds)} long.` : '')
+  if (!text) return tell(draft ? 'Say what should change, or pick a new length.' : 'Tell us what you built first.', true)
+  const wait = !draft || longer ? `Writing and drawing a ${spoken(seconds)} video. This takes about ${seconds > 60 ? 'two minutes' : 'half a minute'}…` : 'Making that change…'
+  if (await work(wait, () => post(draft ? `/api/drafts/${draft.id}/chat` : '/api/drafts', { text, seconds }))) $('text').value = ''
 }
 $('text').addEventListener('keydown', event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) $('ask').requestSubmit() })
 $('draw').onclick = () => work('Drawing your scenes…', () => post(`/api/drafts/${draft.id}/draw`))
-$('shoot').onclick = () => work('Filming. This takes about a minute…', () => post(`/api/drafts/${draft.id}/film`))
+$('shoot').onclick = () => work(`Filming ${draft.scenes.length} scenes. Keep this page open…`, () => post(`/api/drafts/${draft.id}/film`))
 $('fresh').onclick = () => { location.hash = ''; location.reload() }
 if (location.hash.length > 1) work('Opening your draft…', () => api('/api/drafts/' + location.hash.slice(1)))
 </script>

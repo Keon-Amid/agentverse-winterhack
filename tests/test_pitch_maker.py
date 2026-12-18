@@ -1,6 +1,7 @@
 """The video maker, with stand-ins for ASI:One and Runware. The ffmpeg work is real."""
 
 import asyncio
+import re
 import subprocess
 
 import pytest
@@ -26,14 +27,16 @@ NIGHT = ("Ours sorts itself.", "A tidy desk at night.")
 
 class FakeRunware:
     def __init__(self):
-        self.drawn, self.filmed, self.fail = [], [], set()
+        self.drawn, self.filmed, self.fail, self.models, self.looks = [], [], set(), [], []
 
-    async def still(self, prompt, out):
+    async def still(self, prompt, out, like=None):
         self.drawn.append(prompt)
+        self.models.append(like and like.read_bytes())
         out.write_bytes(b"jpg")
         return 0.001
 
-    async def film(self, prompt, still, seconds, out):
+    async def film(self, prompt, still, seconds, out, look="better"):
+        self.looks.append(look)
         await asyncio.sleep(0)
         if prompt in self.fail:
             raise MediaError("Runware: no")
@@ -72,12 +75,12 @@ def drive(tmp_path, answers, steps, runware=None):
 def test_a_change_redraws_and_refilms_only_the_scene_that_changed(tmp_path):
     async def steps(client):
         draft = await (await client.post("/api/drafts", json={"text": "An inbox agent"})).json()
-        assert draft["price"] == 0.18 and draft["film"] is None
+        assert draft["price"] == 0.24 and draft["film"] is None
         url = f"/api/drafts/{draft['id']}"
         first = await (await client.post(f"{url}/film")).json()
         assert first["price"] == 0 and first["spent"] == pytest.approx(0.182)
         changed = await (await client.post(f"{url}/chat", json={"text": "Set 2 at night"})).json()
-        assert changed["price"] == 0.09 and changed["film"] is None
+        assert changed["price"] == 0.12 and changed["film"] is None
         assert changed["scenes"][0] == first["scenes"][0]
         last = await (await client.post(f"{url}/film")).json()
         booth = await (await client.get(f"/api/projects/{last['film']}")).json()
@@ -99,7 +102,7 @@ def test_a_failed_scene_does_not_lose_the_paid_one(tmp_path):
         failed = await client.post(f"{url}/film")
         assert failed.status == 400 and "Runware: no" in await failed.text()
         after = await (await client.get(url)).json()
-        assert after["price"] == 0.09 and after["spent"] == pytest.approx(0.092)
+        assert after["price"] == 0.12 and after["spent"] == pytest.approx(0.092)
         runware.fail.clear()
         assert (await client.post(f"{url}/film")).status == 200
 
@@ -117,7 +120,7 @@ def test_own_recording_is_used_and_not_paid_for(tmp_path):
         url = f"/api/drafts/{draft['id']}"
         mine = (tmp_path / "mine.mp4").read_bytes()
         added = await (await client.put(f"{url}/scenes/2/clip?name=a.mp4", data=mine)).json()
-        assert added["scenes"][1]["own"] and added["price"] == 0.09
+        assert added["scenes"][1]["own"] and added["price"] == 0.12
         bad = await client.put(f"{url}/scenes/1/clip?name=a.mp4", data=b"not a video")
         assert bad.status == 400
         return await (await client.post(f"{url}/film")).json()
@@ -151,7 +154,7 @@ def test_scenes_written_in_chat_open_on_the_page_and_cost_nothing_until_drawn(tm
         return before, await (await client.post(f"{url}/draw")).json()
 
     (before, after), runware, _ = drive(tmp_path, [], steps)
-    assert before["scenes"][0]["still"] is None and before["price"] == 0.09
+    assert before["scenes"][0]["still"] is None and before["price"] == 0.12
     assert before["spent"] == 0 and after["scenes"][0]["still"]
     assert runware.drawn == [ONE[1]]
 
@@ -253,3 +256,160 @@ def test_repo_facts_come_from_the_readme_and_the_code_but_not_from_guesses(monke
     assert (
         asyncio.run(repo.with_repo("see github.com/acme/private")) == "see github.com/acme/private"
     )
+
+
+def long_writer(facts=99):
+    """Stands in for the model: fills every scene it is asked for, until it runs out of facts."""
+    asked = []
+
+    async def ask(brief, data, schema):
+        first, last = (int(n) for n in re.search(r"scenes (\d+) to (\d+)", brief).groups())
+        asked.append((first, last, data))
+        answer = {name: "" for name in schema["properties"]} | {"note": "ok"}
+        for slot, number in enumerate(range(first, last + 1), 1):
+            if number > facts:
+                break
+            now = data.get("current", [{}] * 6)[slot - 1] if "current" in data else {}
+            funnier = "funnier " if "scene 9" in data["chat"][-1]["text"] and number == 9 else ""
+            words = now.get("say", "").removeprefix("funnier ") or f"Point {number} " + "word " * 15
+            answer |= {f"say_{slot}": funnier + words, f"picture_{slot}": f"Picture {number}."}
+        return answer
+
+    return ask, asked
+
+
+def test_a_three_minute_video_is_written_in_parts_and_changed_one_scene_at_a_time():
+    ask, asked = long_writer()
+    chat = [{"from": "customer", "text": "A long story about our product."}]
+    made, note = asyncio.run(maker.write_scenes(chat, [], ask, seconds=180))
+    total = sum(s["seconds"] for s in made)
+    assert len(made) == 24 and 170 <= total <= 200
+    assert note == f"I wrote a {total // 60}:{total % 60:02d} video in 24 scenes."
+    assert [(a, b) for a, b, _ in asked] == [(1, 6), (7, 12), (13, 18), (19, 24)]
+    assert len(asked[1][2]["earlier"]) == 6  # each part reads what came before it
+
+    for scene in made:
+        scene["still"] = "kept.jpg"
+    del asked[:]
+    chat = [*chat, {"from": "customer", "text": "Make scene 9 funnier"}]
+    changed, note = asyncio.run(maker.write_scenes(chat, made, ask))
+    assert note == "I changed scene 9." and len(changed) == 24
+    assert [n for n, (a, b) in enumerate(zip(made, changed, strict=True), 1) if a != b] == [9]
+    assert all("still" in s for s in changed) and len(asked[0][2]["script"]) == 24
+
+    shorter, _ = asyncio.run(maker.write_scenes(chat, changed, ask, seconds=30))
+    assert len(shorter) == 4  # a clearly different length writes the video again
+
+
+def test_a_video_stops_where_the_facts_run_out():
+    ask, _ = long_writer(facts=8)
+    made, note = asyncio.run(maker.write_scenes([{"from": "customer", "text": "x"}], [], ask, 180))
+    assert len(made) == 8 and "Tell me more about it" in note
+
+
+def test_the_page_passes_the_chosen_length_and_refuses_a_silly_one(tmp_path):
+    ask, _ = long_writer()
+
+    async def steps(client):
+        bad = await client.post("/api/drafts", json={"text": "x", "seconds": 9000})
+        draft = await (await client.post("/api/drafts", json={"text": "x", "seconds": 60})).json()
+        return bad.status, draft
+
+    async def go():
+        async with TestClient(TestServer(make_app(tmp_path, ask, FakeRunware()))) as client:
+            return await steps(client)
+
+    status, draft = asyncio.run(go())
+    assert status == 400 and not list((tmp_path / "drafts").glob("*/"))[1:]
+    assert len(draft["scenes"]) == 8 and draft["seconds"] == sum(
+        s["seconds"] for s in draft["scenes"]
+    )
+    assert draft["price"] == round(draft["seconds"] * 0.04, 2)
+
+
+HERO = "A woman in her thirties with short dark hair and a mustard-yellow sweater"
+STYLE = "Warm cinematic photo."
+
+
+def test_scenes_with_the_same_character_are_drawn_from_the_first_one(tmp_path):
+    market = ("She can't choose.", f"{HERO} frowns at a stall. {STYLE}")
+    robots = ("Benchmark tests them.", f"A grey robot checks three tin robots. {STYLE}")
+    home = ("Now she knows.", f"{HERO} smiles at home. {STYLE}")
+    assert maker.models_for([{"picture": p} for _, p in (market, robots, home)]) == [None, None, 0]
+
+    async def steps(client):
+        return await (await client.post("/api/drafts", json={"text": "x"})).json()
+
+    class Named(FakeRunware):
+        async def still(self, prompt, out, like=None):
+            cost = await super().still(prompt, out, like)
+            out.write_bytes(prompt.encode())
+            return cost
+
+    _, runware, _ = drive(tmp_path, [scenes(market, robots, home)], steps, Named())
+    assert runware.drawn == [market[1], robots[1], home[1]]  # the two without a model go first
+    assert runware.models == [None, None, market[1].encode()]
+
+
+def test_a_better_look_costs_more_and_is_filmed_again(tmp_path):
+    async def steps(client):
+        draft = await (await client.post("/api/drafts", json={"text": "x"})).json()
+        url = f"/api/drafts/{draft['id']}/film"
+        assert draft["prices"] == {"standard": 0.18, "better": 0.24, "hd": 0.72}
+        assert (await client.post(url, json={"look": "imax"})).status == 400
+        first = await (await client.post(url)).json()
+        assert first["look"] == "better" and first["prices"] == {
+            "standard": 0.18,
+            "better": 0,
+            "hd": 0.72,
+        }
+        sharp = await (await client.post(url, json={"look": "hd"})).json()
+        assert sharp["look"] == "hd" and sharp["prices"]["hd"] == 0
+        return sharp["film"]
+
+    film, runware, _ = drive(tmp_path, [scenes(ONE, TWO)], steps)
+    assert runware.looks == ["better", "better", "hd", "hd"]
+    probe = ["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0"]
+    video = str(tmp_path / film / "source.mp4")
+    assert (
+        subprocess.run([*probe, video], check=True, capture_output=True).stdout.strip()
+        == b"1920,1080"
+    )
+
+
+def test_two_runware_accounts_share_the_work_and_one_covers_for_the_other(tmp_path, monkeypatch):
+    used = []
+
+    async def api(request):
+        key = request.headers["Authorization"].removeprefix("Bearer ")
+        (task,) = await request.json()
+        used.append((task["taskType"], key))
+        if key == "broke":
+            return web.json_response({"errors": [{"message": "Insufficient credits"}]}, status=402)
+        ready = {"taskUUID": task["taskUUID"], "cost": 0.01, "imageURL": str(request.url / "v")}
+        ready |= {"videoURL": str(request.url / "v")} if task["taskType"] == "getResponse" else {}
+        return web.json_response({"data": [ready]})
+
+    async def picture(_):
+        return web.Response(body=b"jpg")
+
+    async def go(first, spare):
+        monkeypatch.setenv("RUNWARE_API_KEY", first)
+        monkeypatch.setenv("RUNWARE_API_KEY_SPARE", spare)
+        app = web.Application()
+        app.router.add_post("/api", api)
+        app.router.add_get("/api/v", picture)
+        async with TestServer(app) as server:
+            runware = maker.Runware(url=str(server.make_url("/api")), poll=0)
+            for n in range(4):
+                await runware.still("p", tmp_path / f"{n}.jpg")
+            await runware.film("p", tmp_path / "0.jpg", 3, tmp_path / "c.mp4")
+
+    asyncio.run(go("mine", "spare"))
+    assert [key for _, key in used] == ["mine", "spare", "mine", "spare", "mine", "mine"]
+    assert used[-2:] == [("videoInference", "mine"), ("getResponse", "mine")]  # same account asks
+
+    del used[:]
+    asyncio.run(go("broke", "spare"))
+    assert {key for kind, key in used if kind == "getResponse"} == {"spare"}
+    assert sum(key == "spare" for kind, key in used if kind == "imageInference") == 4

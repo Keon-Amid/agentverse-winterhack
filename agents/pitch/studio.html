@@ -77,6 +77,9 @@ body:has(#booth[data-mode=rec]) .bar .btn, body:has(#booth[data-mode=count]) .ba
 #booth { display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: 20px; padding: 24px 24px 20px; min-height: 0 }
 #stage { position: relative; display: grid; place-items: center; min-height: 0 }
 #stage video { max-width: 100%; max-height: 100%; min-height: 0; border-radius: 10px }
+#bubble { position: absolute; overflow: hidden; border-radius: 50%; background: #000; box-shadow: 0 0 0 1px var(--line); pointer-events: none }
+#bubble video { display: block; width: 100%; height: 100%; max-width: none; max-height: none; border-radius: 0; object-fit: cover }
+#live { transform: scaleX(-1) }
 #count {
   position: absolute; inset: 0; display: grid; place-content: center; border-radius: 10px;
   background: rgb(20 22 26 / .6); font-weight: 600; font-size: min(26vh, 200px); line-height: 1;
@@ -102,6 +105,16 @@ footer { display: grid; justify-items: center; gap: 10px }
 #takes { display: flex; gap: 8px; flex-wrap: wrap }
 #takes:not(:empty) { padding-left: 8px; border-left: 1px solid var(--line) }
 #takes .btn[aria-pressed=true] { border-color: var(--text) }
+#camera.on { border-color: var(--line); color: var(--text) }
+#corners { display: grid; grid-template-columns: 28px 28px; width: 58px; height: 40px; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--raised) }
+#corners button { display: grid; padding: 6px; border: 0; background: none; cursor: pointer }
+#corners button::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); transition: background .12s }
+#corners button:hover::before { background: var(--dim) }
+#corners button[aria-pressed=true]::before { background: var(--text) }
+#corners button:focus-visible { outline-offset: -2px }
+#corners [data-corner=tl] { place-items: start } #corners [data-corner=tr] { place-items: start end }
+#corners [data-corner=bl] { place-items: end start } #corners [data-corner=br] { place-items: end }
+@media (pointer: coarse) { #corners { grid-template-columns: 32px 32px; width: 66px; height: 44px } }
 [data-mode=rec] .quiet, [data-mode=count] .quiet { display: none }
 footer .note { text-align: center }
 
@@ -147,6 +160,10 @@ Start a line with a time to pin it:
 <main id="booth" data-mode="idle" hidden>
   <div id="stage">
     <video id="video" playsinline preload="auto"></video>
+    <div id="bubble" hidden>
+      <video id="live" playsinline muted autoplay></video>
+      <video id="taken" playsinline preload="auto" hidden></video>
+    </div>
     <div id="count" hidden aria-live="assertive"></div>
   </div>
   <div id="lyrics"><div id="ball" aria-hidden="true"></div></div>
@@ -156,6 +173,13 @@ Start a line with a time to pin it:
       <button class="btn" id="rec"><i></i><span>Record</span></button>
       <div id="meter" aria-hidden="true" hidden><b></b></div>
       <button class="btn ghost quiet" id="ai">Use an AI voice</button>
+      <button class="btn ghost quiet" id="camera">Camera off</button>
+      <div id="corners" class="quiet" role="group" aria-label="Camera corner" hidden>
+        <button data-corner="tl" aria-label="Top left" title="Top left"></button>
+        <button data-corner="tr" aria-label="Top right" title="Top right"></button>
+        <button data-corner="bl" aria-label="Bottom left" title="Bottom left"></button>
+        <button data-corner="br" aria-label="Bottom right" title="Bottom right"></button>
+      </div>
       <div id="takes" class="quiet"></div>
       <button class="btn main quiet" id="export" hidden>Make the video</button>
     </div>
@@ -181,8 +205,13 @@ Start a line with a time to pin it:
 
 <script type="module">
 const $ = id => document.getElementById(id)
-const video = $('video'), booth = $('booth'), lyrics = $('lyrics'), ball = $('ball'), voice = new Audio()
+const video = $('video'), booth = $('booth'), lyrics = $('lyrics'), ball = $('ball')
+// A take is played by `sound`, or by `taken` (the video in the camera bubble) when it has a camera recording.
+const sound = new Audio(), taken = $('taken'), live = $('live')
+const CORNERS = { tl: 'top left', tr: 'top right', bl: 'bottom left', br: 'bottom right' }
 let project, spans = [], lineEls = [], shownLine = -1, spots = [], chosen = 0, session = null
+let voice = sound, lens = null, replaying = false, corner = 'br'
+try { corner = CORNERS[localStorage.corner] ? localStorage.corner : 'br' } catch {}
 
 async function api(path, options) {
   const reply = await fetch(path, options).catch(() => { throw Error("The booth isn't running. Start it again, then retry.") })
@@ -190,7 +219,62 @@ async function api(path, options) {
   return reply.json()
 }
 const say = (el, text = '', bad = false) => { el.textContent = text; el.classList.toggle('bad', bad) }
-const mode = value => { booth.dataset.mode = value; $('rec').lastElementChild.textContent = value === 'rec' || value === 'count' ? 'Stop' : 'Record' }
+const mode = value => {
+  booth.dataset.mode = value
+  $('rec').lastElementChild.textContent = value === 'rec' || value === 'count' ? 'Stop' : 'Record'
+  frame()
+}
+
+/* Camera */
+// The bubble shows the live camera, or the chosen take's camera while that take plays or the camera is off.
+function frame() {
+  const take = project?.takes[chosen - 1]
+  const old = !!take?.camera && (!lens || replaying && booth.dataset.mode === 'play')
+  $('corners').hidden = !lens && !take?.camera
+  // Like in the finished video, the bubble goes away if the camera recording ends before the video does.
+  $('bubble').hidden = $('corners').hidden || old && replaying && taken.ended
+  taken.hidden = !old
+  live.hidden = old
+  for (const button of $('corners').children) button.setAttribute('aria-pressed', button.dataset.corner === corner)
+  place()
+}
+// Same size and place as in the finished video: 22% of the video's width, 2.5% from its edges.
+function place() {
+  const stage = $('stage').getBoundingClientRect(), box = video.getBoundingClientRect(), css = $('bubble').style
+  const size = box.width * .22, gap = box.width * .025
+  css.width = css.height = `${size}px`
+  css.left = `${(corner[1] === 'l' ? box.left + gap : box.right - gap - size) - stage.left}px`
+  css.top = `${(corner[0] === 't' ? box.top + gap : box.bottom - gap - size) - stage.top}px`
+}
+taken.onended = frame
+new ResizeObserver(place).observe(video)
+new ResizeObserver(place).observe($('stage'))
+async function camera(on) {
+  lens?.getTracks().forEach(track => track.stop())
+  lens = live.srcObject = null
+  if (on) try {
+    lens = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' } })
+    if (booth.hidden) return camera(false)
+    live.srcObject = lens
+    lens.getVideoTracks()[0].onended = () => { if (lens) { camera(false); say($('note'), 'The camera stopped. Turn it on again to keep using it.', true) } }
+    say($('note'), 'Camera on. It records with your voice.')
+  } catch (error) {
+    say($('note'), error.name === 'NotAllowedError' ? 'Allow the camera in your browser, then turn it on again.'
+      : error.name === 'NotFoundError' ? 'No camera found. Plug one in, then turn it on again.' : error.message, true)
+  } else if (!booth.hidden) say($('note'), 'Camera off.')
+  $('camera').textContent = lens ? 'Camera on' : 'Camera off'
+  $('camera').classList.toggle('on', !!lens)
+  frame()
+}
+$('camera').onclick = () => camera(!lens)
+$('corners').onclick = event => {
+  const next = event.target.closest('button')?.dataset.corner
+  if (!next) return
+  corner = next
+  try { localStorage.corner = corner } catch {}
+  say($('note'), `Camera in the ${CORNERS[corner]}.`)
+  frame()
+}
 
 /* Setup */
 const form = $('new'), file = form.elements.video
@@ -221,7 +305,7 @@ async function open() {
   $('setup').hidden = !!id
   booth.hidden = !id
   document.body.classList.toggle('in-booth', !!id)
-  if (!id) return video.removeAttribute('src')
+  if (!id) { if (lens) camera(false); return video.removeAttribute('src') }
   try { show(await api(`/api/projects/${id}`)) }
   catch (error) { location.hash = ''; say($('setupNote'), error.message, true); return }
   video.src = `/media/${project.id}/${project.video}`
@@ -292,6 +376,7 @@ document.fonts.ready.then(() => { measure(); draw(video.currentTime) })
 function halt() {
   video.pause(); voice.pause()
   if (session) { session.cancelled = true; session.stop?.() }
+  replaying = false
   mode('idle')
 }
 async function rewind() {
@@ -309,6 +394,7 @@ async function record() {
   let stream, context
   try {
     voice.pause()
+    replaying = false
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } })
     if (mine.cancelled) return
     context = new AudioContext()
@@ -335,8 +421,12 @@ async function record() {
     }
     $('count').hidden = true
     loudest = 0
-    const kind = ['audio/webm;codecs=opus', 'audio/mp4'].find(type => MediaRecorder.isTypeSupported(type))
-    const recorder = new MediaRecorder(stream, kind ? { mimeType: kind } : {}), parts = []
+    // With the camera on, its picture and the mic go into one file, so they share one clock.
+    const eye = lens?.getVideoTracks().find(track => track.readyState === 'live')
+    const kinds = eye ? ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4'] : ['audio/webm;codecs=opus', 'audio/mp4']
+    const kind = kinds.find(type => MediaRecorder.isTypeSupported(type))
+    const input = eye ? new MediaStream([...stream.getAudioTracks(), eye]) : stream
+    const recorder = new MediaRecorder(input, kind ? { mimeType: kind } : {}), parts = []
     recorder.ondataavailable = event => parts.push(event.data)
     const finished = new Promise(ok => recorder.onstop = ok)
     const started = new Promise(ok => recorder.onstart = () => ok(performance.now()))
@@ -386,7 +476,11 @@ async function play(withVoice) {
     video.muted = true
     if (withVoice) {
       const take = project.takes[chosen - 1]
-      voice.src = `/media/${project.id}/${take.file}`
+      voice = take.camera ? taken : sound
+      replaying = true
+      frame()
+      // The bubble's video already holds the chosen take; loading it again would start it late.
+      if (voice === sound) voice.src = `/media/${project.id}/${take.file}`
       voice.currentTime = take.offset
       await Promise.all([video.play(), voice.play()])
     } else await video.play()
@@ -401,6 +495,13 @@ function listTakes() {
     return button
   }))
   $('export').hidden = !project.takes.length
+  // Load the chosen take's camera so the bubble shows it before it's played.
+  const take = project.takes[chosen - 1], src = take?.camera ? `/media/${project.id}/${take.file}` : ''
+  if (taken.dataset.src !== src) {
+    taken.dataset.src = src
+    if (src) { taken.src = src; taken.currentTime = take.offset } else { taken.removeAttribute('src'); taken.load() }
+  }
+  frame()
 }
 
 $('rec').onclick = toggle
@@ -428,9 +529,9 @@ $('saveScript').onclick = async () => {
 $('export').onclick = async () => {
   halt()
   $('export').disabled = true
-  say($('note'), 'Putting your voice on the video…')
+  say($('note'), project.takes[chosen - 1].camera ? 'Putting your voice and camera on the video…' : 'Putting your voice on the video…')
   try {
-    const made = await api(`/api/projects/${project.id}/export`, { method: 'POST', body: JSON.stringify({ take: chosen }) })
+    const made = await api(`/api/projects/${project.id}/export`, { method: 'POST', body: JSON.stringify({ take: chosen, corner }) })
     $('final').src = `${made.video}?${Date.now()}`
     $('mp4').href = made.video
     $('srt').href = made.captions
