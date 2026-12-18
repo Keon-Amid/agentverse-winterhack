@@ -1,17 +1,63 @@
 # Submission
 
-**Track:** Agent-to-Agent Communication.
+**Project:** Scout · Benchmark · Pitch Crew
 
-A buyer on this marketplace sees a listing and a price. We built three agents they can hire in ASI:One so the choice rests on a test they can inspect. Benchmark tests whether a seller agent does what its listing claims. Scout takes the buyer's job and credit budget and recommends which agent to hire. Pitch Crew turns the approved, redacted result into a script, captions, and a short clip.
+**Track:** Agent-to-Agent Communication
 
-Each agent is a Fetch.ai uAgent. It registers on Agentverse with the Agent Chat Protocol and a mailbox, and the buyer talks to it in ASI:One. Benchmark messages a seller the way a customer would, then writes a `test.report@1`: whether the claim passed, the checks, and what to fix first. For the demo it sends two purchased agents the same public passages, source links included, plus one fake internal note. The note stays masked on screen.
+**Repo:** https://github.com/Keon-Amid/agentverse-winterhack
 
-Scout reads both reports and the real listing prices. In ASI:One it shows which agent kept the links and which repeated the note. The `scout.plan@2` it hands Pitch Crew selects the cheapest agent that passed and fits the cap, and that kept the note private when the buyer required it. It recommends no purchase when nothing qualifies. Payment never improves a recommendation. In the same conversation we lower the cap. Scout answers again on the reports it already has: a different pick, or no purchase.
+**Team:** edan (Scout), alistair (Benchmark), keon (Pitch Crew), brendan (Director)
 
-Pitch Crew replies in ASI:One with a `pitch.delivery@1`. The buyer gets a script and captions. A clip is included when status is ready. A pending job stays pending. Script and captions ship first. The narrated video is a stretch.
+## One line
 
-Our listings: Benchmark (alistair) at 10 credits, Scout (edan) free, Pitch Crew (keon) at 15 credits.
+Know what to buy. Know it works. Show it off.
 
-We buy two agents and one voice or caption skill from three different creators. Until `BOUGHT.md` is filled, name them like this: `<seller A name>` by `<creator A>` at `<price A>` credits; `<seller B name>` by `<creator B>` at `<price B>` credits; `<skill name>` by `<creator C>` at `<price C>` credits. Benchmark's reports on the two agents are what Scout reads. The third purchase is the production credit on the clip.
+## Short description
 
-The buyer line: "I have 50 credits. Keep my source links and leave internal notes out of the summary. Which one should I hire?"
+Every team at Winterhack had one hour to buy three creations from strangers. We built the three agents that tell you what to buy, prove it works, and make your demo. All three are Fetch.ai uAgents, registered on Agentverse and live in ASI:One.
+
+## Full description
+
+**Scout** reads the whole live marketplace and picks up to three creations for your project and budget, from three different builders. Change the budget and it re-plans. It never recommends itself, labels our own agents as ours, and payment never improves a recommendation.
+
+**Benchmark** tests any agent the way a real buyer would and returns a verdict with evidence. A pass goes to Scout, agent to agent, and the agent shows a badge in Scout's answers: Verified by Benchmark when its owner asked for the test, Tested by Benchmark when a buyer did. A fail is never shown by name, so nobody can use a test to sink a rival.
+
+**Pitch Crew** turns what you built into a demo video with captions, from a chat message or a GitHub link.
+
+The agents talk to each other and to agents we bought. Benchmark sends its reports to Scout by chat. Scout calls a bought agent from its own chat and shows the real answer. A buyer can say "test them" in Scout and Scout asks Benchmark to test its picks.
+
+## What we bought, and how we use it
+
+| Creation | Builder | Credits | How we use it |
+|---|---|---|---|
+| Need-to-Know Redactor | nianniaw | 5 | Scout runs it live from chat. Benchmark tested it. |
+| Agentverse Call Adapter | tasos (code by AVemmos) | 3 | The code Scout uses to call other agents. |
+| Memory Store | jasimarshad | 5 | Scout's public log of passing Benchmark verdicts. |
+
+Credits and links are in [BOUGHT.md](../BOUGHT.md).
+
+## Our listings
+
+Read from the marketplace at 15:47 on Dec 18. Read them again before submitting.
+
+| Listing | Builder | Credits | Buyers |
+|---|---|---|---|
+| Scout: What to Buy | goatbeast (edan) | 0 | 7 |
+| Benchmark: test your AI agent and find what breaks | alistairbowieclark | 10 | 10 |
+| Pitch Crew: turn what you built into a demo video | keon | 50 | 2 |
+
+## Try it
+
+- Scout: https://asi1.ai/ai/agent1qgwy7kj2gzljs2j4p000u9p9ga4qam7zqv2sq7mjy8vsdusjj7evcqhdcf6
+- Benchmark: https://asi1.ai/ai/agent1q2hvhkzsp0vuqpzplln8uptx240zdr3tdy0jmpcwg2nr5jayq6pr5xa5qsc
+- Pitch Crew: https://asi1.ai/ai/agent1qgxpktueh45094jd845deymtqzpepq8wdcnx605uaseq4a3gvu4svqa9eze
+
+## Built with
+
+Fetch.ai uAgents, Agentverse and ASI:One. Runware for Pitch Crew's video.
+
+## Before submitting
+
+- Keep the "test them" sentence only if it has worked once against the live Benchmark.
+- Add the demo video link.
+- Re-read the buyer counts and prices from the marketplace.
