@@ -12,20 +12,26 @@ from uagents_core.contrib.protocols.chat import (
 )
 
 from agents.common import chat_reply
-from agents.scout.chat import refresh_market, respond, startup
+from agents.scout.chat import BENCHMARK, refresh_market, respond, startup
 
 chat = Protocol(spec=chat_protocol_spec)
 
 
 @chat.on_message(ChatMessage)
 async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
+    text = " ".join(c.text for c in msg.content if isinstance(c, TextContent)).strip()
+    session = (sender, ctx.session)
+    answer = await respond(text, session) if sender == BENCHMARK else None
+    if sender == BENCHMARK and answer is None:
+        return
     await ctx.send(
         sender, ChatAcknowledgement(timestamp=datetime.now(UTC), acknowledged_msg_id=msg.msg_id)
     )
-    text = " ".join(c.text for c in msg.content if isinstance(c, TextContent)).strip()
     if text:
-        answer = await respond(text, (sender, ctx.session))
-        await ctx.send(sender, chat_reply(answer))
+        if answer is None:
+            answer = await respond(text, session)
+        if answer is not None:
+            await ctx.send(sender, chat_reply(answer))
 
 
 @chat.on_message(ChatAcknowledgement)

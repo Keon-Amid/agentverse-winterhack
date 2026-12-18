@@ -61,14 +61,14 @@ _FOLLOW_AMOUNT = re.compile(
 )
 
 
-def _budget(text, previous):
+def _budget(text):
     match = (
         _EXPLICIT.search(text)
         or _BUDGET_SUFFIX.search(text)
         or _DOLLARS.search(text)
         or _PRICED.search(text)
     )
-    if not match and previous:
+    if not match:
         match = _FOLLOW_AMOUNT.fullmatch(text)
     if not match:
         return None, text
@@ -122,11 +122,18 @@ _PROJECT = re.compile(
 
 def parse_request(text: str, previous: Request | None = None, *, repo=False) -> Request:
     text = text[:4000].strip()
-    cap, job = _budget(text, previous)
+    cap, job = _budget(text)
     shopping = bool(_SHOP.search(text)) or repo
     job = _SHOP.sub("", job)
     job = re.sub(r"([.?!])[.?!\s]+$", r"\1", job)
-    if not _FILLER.sub("", job):
+    if not _FILLER.sub("", job) or (
+        previous
+        and re.fullmatch(
+            r"(?:(?:can|could) (?:we|you) )?(?:revisit (?:that|it)|go cheaper)[?.!]*",
+            job.strip(),
+            re.IGNORECASE,
+        )
+    ):
         return Request(
             previous.job if previous else "",
             cap if cap is not None or not previous else previous.cap,

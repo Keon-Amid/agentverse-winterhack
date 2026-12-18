@@ -9,6 +9,7 @@ from dataclasses import replace
 from datetime import datetime
 from http.client import HTTPException
 from pathlib import Path
+from time import monotonic
 
 from . import github, market, reports
 from .catalog import CATALOG, load_catalog
@@ -32,7 +33,8 @@ HELP = (
 )
 APOLOGY = "Sorry, that request failed. Please try again."
 _previous: Request | None = None
-_sessions: dict[tuple, Request] = {}
+_sessions: dict[str, tuple[float, Request]] = {}
+MEMORY_TTL = 2 * 60 * 60
 _snapshot: dict | None = None
 _reports: dict[str, dict] = {}
 _skipped_reports: set[str] = set()
@@ -83,7 +85,7 @@ async def _record(text, sender):
             return f"Only Benchmark can submit test results.\n\n{TESTING}"
         path = reports.report_path(report)
     except (TypeError, ValueError, RecursionError):
-        return "Please send one valid Benchmark test report."
+        return None if sender == BENCHMARK else "Please send one valid Benchmark test report."
     async with _record_lock:
         if _snapshot is None:
             await asyncio.to_thread(startup)
@@ -101,13 +103,16 @@ def _short_name(name):
     return name if len(name) <= 60 else name[:60].rstrip() + "…"
 
 
-def _reply(request, plan, count, fetched, skipped):
+def _credits(amount):
+    return f"{amount} credit" if amount == 1 else f"{amount} credits"
+
+
+def _reply(request, plan, count, fetched, skipped, *, example=False):
     candidates = {c["name"]: c for c in plan["candidates"]}
     names = plan["shopping_list"] if request.project else list(candidates)[:1]
     picks = [candidates[name] for name in names]
     total = sum(c["price"] for c in picks)
-    budget = " Using the default 100 credits." if request.default_cap else ""
-    summary = f"Total {total} credits, {request.cap - total} credits left.{budget}"
+    summary = f"Total {_credits(total)}, {_credits(request.cap - total)} left."
     blocks = []
     if picks:
         intro = (
@@ -128,7 +133,7 @@ def _reply(request, plan, count, fetched, skipped):
         fit = fit[:1].upper() + fit[1:]
         if not fit.endswith((".", "!", "?", "…")):
             fit += "."
-        blocks.append(f"- **{name}** by {creator}, {c['price']} credits. {badge}. {fit}")
+        blocks.append(f"- **{name}** by {creator}, {_credits(c['price'])}. {badge}. {fit}")
     reasons = plan["reason"].splitlines()
     blocks.extend(reasons[1:])
     if not picks:
@@ -138,24 +143,37 @@ def _reply(request, plan, count, fetched, skipped):
         blocks.append("Private-note handling is untested. Leave sensitive details out.")
     if skipped:
         blocks.append("Skipped invalid or missing listings or test data.")
+    if example:
+        blocks.insert(0, "Here’s an example for video captions while I wait for your project.")
+    if request.default_cap:
+        blocks.insert(0, "Assuming the full 100 credits; tell me your budget to narrow it.")
     source = f"Based on {count} marketplace listings as of {fetched:%H:%M}."
     return "\n\n".join([*blocks, TESTING, PAYMENT, source])
 
 
-async def respond(text: str, session: tuple | None = None) -> str:
+async def respond(text: str, session: tuple | None = None) -> str | None:
     global _previous
+    sender = session[0] if session else None
     try:
         if not isinstance(text, str):
-            return APOLOGY
+            return None if sender == BENCHMARK else APOLOGY
+        if sender == BENCHMARK:
+            return await _record(text, sender)
         if "{" in text:
-            # on_chat constructs the session from the transport sender and session ID.
-            answer = await _record(text, session[0] if session else None)
+            answer = await _record(text, sender)
             if answer:
                 return answer
         text = text[:4000]
         if wants_help(text):
             return HELP
-        previous = _previous if session is None else _sessions.get(session)
+        # ASI:One may assign a fresh transport session to every turn.
+        now = monotonic()
+        while _sessions:
+            oldest = next(iter(_sessions))
+            if now - _sessions[oldest][0] < MEMORY_TTL:
+                break
+            del _sessions[oldest]
+        previous = _previous if sender is None else _sessions.get(sender, (0, None))[1]
         link = github.LINK.search(text)
         # A new repository starts a new project unless we just asked for a job.
         if link and previous and previous.job:
@@ -174,25 +192,27 @@ async def respond(text: str, session: tuple | None = None) -> str:
             # "Video captions" is a single task. A list of deliverables is a project.
             if len(tasks) >= 3 or (len(tasks) == 2 and "video" not in tasks):
                 request = replace(request, project=True)
-            if request.project and request.cap is None:
+            if request.cap is None:
                 request = replace(request, cap=100, default_cap=True)
-        if request.cap is None and previous and previous.job and previous.cap is not None:
-            return (
-                "What budget should I use for the last job? "
-                "For a new job, send the job and budget together."
-            )
-        if session is None:
+        if sender is None:
             _previous = request
         else:
-            if len(_sessions) >= 512 and session not in _sessions:
+            _sessions.pop(sender, None)
+            if len(_sessions) >= 512:
                 _sessions.pop(next(iter(_sessions)))
-            _sessions[session] = request
-        if not request.job:
-            if request.project:
+            _sessions[sender] = (monotonic(), request)
+
+        example = not request.job
+        if example:
+            if not previous or previous.job:
                 return "What are you building? Paste a project description or a public GitHub link."
-            return "What job do you need the agent to do?"
-        if request.cap is None:
-            return "What is your budget in credits?"
+            # Keep the real budget pending, without treating the example as the buyer's job.
+            request = replace(
+                request,
+                job="Video captions",
+                cap=100 if request.cap is None else request.cap,
+                default_cap=request.cap is None,
+            )
 
         listings, fetched, skipped = await asyncio.to_thread(_load)
         if request.require_privacy and not terms(request.job):
@@ -207,10 +227,10 @@ async def respond(text: str, session: tuple | None = None) -> str:
             request.job, request.cap, request.require_privacy, matches, project=request.project
         )
         await asyncio.to_thread(_save_plan, plan, session)
-        return _reply(request, plan, len(listings), fetched, skipped)
+        return _reply(request, plan, len(listings), fetched, skipped, example=example)
     except Exception:
         logging.getLogger(__name__).exception("Scout request failed")
-        return APOLOGY
+        return None if sender == BENCHMARK else APOLOGY
 
 
 def handle(text: str) -> str:

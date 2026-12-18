@@ -55,8 +55,8 @@ def test_parse():
 
 
 def test_missing_budget():
-    assert "budget in credits" in chat.handle("Keep this private")
-    assert not chat.PLAN.exists()
+    assert chat.handle("Keep this private").startswith("Assuming the full 100 credits")
+    assert json.loads(chat.PLAN.read_text())["cap"] == 100
     assert "- **Clear Copy** by Sam, 12" in chat.handle("50 credits")
 
 
@@ -247,7 +247,7 @@ def test_follow_ups():
 def test_help_and_missing_job():
     assert "Scout" in chat.handle("Hi!")
     assert "Benchmark" in chat.handle("what can you do?")
-    assert "What job" in chat.handle("I have 20 credits")
+    assert "What are you building" in chat.handle("I have 20 credits")
     assert "No relevant marketplace listings" in chat.handle("Repair a bicycle")
     assert json.loads(chat.PLAN.read_text())["cap"] == 20
 
@@ -257,7 +257,7 @@ def test_buyer_sessions(monkeypatch):
 
     monkeypatch.setattr(chat, "_sessions", {})
     asyncio.run(chat.respond(DEMO, ("one", "session")))
-    assert "What job" in asyncio.run(chat.respond("under 10 credits", ("two", "session")))
+    assert "What are you building" in asyncio.run(chat.respond("under 10 credits", ("two", "session")))
     assert "Clear Copy" in asyncio.run(chat.respond("under 20 credits", ("one", "session")))
 
 
@@ -293,7 +293,7 @@ def test_protocol_acknowledges_before_reply(monkeypatch):
     assert ack.args[1].acknowledged_msg_id == message.msg_id
     assert reply.args[0] == "buyer"
     assert "Clear Copy" in reply.args[1].content[0].text
-    assert chat._sessions["buyer", "session-a"].cap == 50
+    assert chat._sessions["buyer"][1].cap == 50
 
 
 @pytest.mark.parametrize(
@@ -444,7 +444,7 @@ def test_plans_by_conversation(monkeypatch):
 
     monkeypatch.setattr(chat, "_sessions", {})
     asyncio.run(chat.respond(DEMO, ("a", "session")))
-    assert "What job" in asyncio.run(chat.respond("20 credits", ("b", "session")))
+    assert "What are you building" in asyncio.run(chat.respond("20 credits", ("b", "session")))
     asyncio.run(chat.respond("Translate", ("b", "session")))
     assert json.loads(chat.PLAN.read_text())["job"] == "Translate"
     plans = [json.loads(p.read_text()) for p in (chat.PLAN.parent / "plans").glob("*.json")]
@@ -471,7 +471,7 @@ def test_count_alone_does_not_create_default_budget():
 
 def test_unrecognized_message_keeps_completed_request():
     chat.handle(DEMO)
-    assert "budget" in chat.handle("Can we revisit that?")
+    assert "Clear Copy" in chat.handle("Can we revisit that?")
     chat.handle("10 credits")
     plan = json.loads(chat.PLAN.read_text())
     assert plan["job"] == parse_request(DEMO).job and plan["require_privacy"]

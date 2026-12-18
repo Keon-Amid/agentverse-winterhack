@@ -97,7 +97,7 @@ def test_project_total_and_creators():
 def test_missing_description_then_default(question):
     assert "description" in chat.handle(question)
     answer = chat.handle("Captions and narration")
-    assert "default 100 credits" in answer
+    assert "Assuming the full 100 credits" in answer
     assert plan()["cap"] == 100 and len(plan()["shopping_list"]) == 2
     assert "no more good fits" in answer
 
@@ -105,7 +105,7 @@ def test_missing_description_then_default(question):
 def test_long_paste():
     answer = chat.handle(PROJECT + " More details." * 800 + " 1 credit.")
     assert len(plan()["job"]) <= 4000 and plan()["cap"] == 100
-    assert "default 100 credits" in answer
+    assert "Assuming the full 100 credits" in answer
 
 
 def test_project_model(monkeypatch):
@@ -146,7 +146,7 @@ def test_readme(monkeypatch):
     assert github.repository(url) == "org-name/repo_1"
     chat.handle("I have 5 credits. Summarize a document.")
     answer = chat.handle("what should my project buy? " + url)
-    assert "default 100 credits" in answer and len(plan()["shopping_list"]) == 3
+    assert "Assuming the full 100 credits" in answer and len(plan()["shopping_list"]) == 3
     assert [call.args[0] for call in fetch.call_args_list] == [
         f"/org-name/repo_1/{branch}/README.md" for branch in ("HEAD", "main", "master")
     ]
@@ -178,7 +178,7 @@ def test_readme_limits_and_no_redirects(monkeypatch):
 
 
 def test_short_description_and_single_job():
-    assert "budget in credits" in chat.handle("I need video captions")
+    assert "Assuming the full 100 credits" in chat.handle("I need video captions")
     chat.handle("Voice, captions and video. 55 credits.")
     assert len(plan()["shopping_list"]) == 3
 

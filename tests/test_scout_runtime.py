@@ -36,6 +36,7 @@ def offline(monkeypatch, tmp_path):
     monkeypatch.setattr(chat, "_snapshot", None)
     monkeypatch.setattr(chat, "_reports", {})
     monkeypatch.setattr(chat, "_previous", None)
+    monkeypatch.setattr(chat, "_sessions", {})
     monkeypatch.setattr(chat, "LISTINGS", tmp_path / "committed.json")
     rows = [listing("Reader"), listing("Studio", ADDRESS)]
     market.save_json(chat.LISTINGS, {"fetched_at": STAMP, "listings": rows})
@@ -46,9 +47,11 @@ def report(**changes):
     return {**data, "agent": ADDRESS, **changes}
 
 
-def send(text, sender=chat.BENCHMARK):
-    ctx = SimpleNamespace(send=AsyncMock(), session="session")
+def send(text, sender=chat.BENCHMARK, session="session"):
+    ctx = SimpleNamespace(send=AsyncMock(), session=session)
     asyncio.run(on_chat(ctx, sender, chat_reply(text)))
+    if not ctx.send.await_count:
+        return None
     return ctx.send.await_args_list[-1].args[1].content[0].text
 
 
@@ -154,7 +157,7 @@ def test_name_only_when_no_address(key):
     "changes", [{"agent": "../bad"}, {"passed": 1}, {"checks": [{}]}, {"passed": False}]
 )
 def test_invalid_report(changes):
-    assert "valid Benchmark" in send(json.dumps(report(**changes)))
+    assert send(json.dumps(report(**changes))) is None
     assert not chat._reports and not reports.REPORTS.exists()
 
 
@@ -163,3 +166,56 @@ def test_bad_saved_report():
     answer = chat.handle(ASK)
     assert "**Reader**" in answer and "Not tested" in answer
     assert answer.lower().count("skipped") == 1
+
+
+@pytest.mark.parametrize("text", ["hello", "Recorded: passed", "{bad", "{}", ASK])
+def test_benchmark_non_report_gets_no_send(text):
+    assert send(text) is None
+    assert not chat.PLAN.exists()
+
+
+@pytest.mark.parametrize("amount", ["10", "10 credits", "ten", "$10", "10c"])
+def test_new_session_per_message(amount):
+    project = "My private project needs narration"
+    answer = send(project, "alice", "a1")
+    assert (
+        answer.splitlines()[0] == "Assuming the full 100 credits; tell me your budget to narrow it."
+    )
+    first = json.loads(chat.PLAN.read_text())
+    assert first["cap"] == 100 and first["selected"]
+    assert "What are you building" in send(amount, "bob", "b1")
+    assert "10 credits left" in send(amount, "alice", "a2")
+    second = json.loads(chat.PLAN.read_text())
+    assert second["job"] == first["job"] and second["require_privacy"]
+    assert second["cap"] == 10 and not second["selected"]
+    send("Translate", "bob", "b2")
+    other = json.loads(chat.PLAN.read_text())
+    assert other["job"] == "Translate" and other["cap"] == 10 and not other["require_privacy"]
+
+
+def test_no_repeated_question():
+    assert "What are you building" in send("20", "alice", "a1")
+    answer = send("10", "alice", "a2")
+    assert "example for video captions" in answer
+    assert "What are you building" not in answer and "10 credits left" in answer
+    send("Voice", "alice", "a3")
+    assert json.loads(chat.PLAN.read_text())["cap"] == 10
+
+
+def test_expiry(monkeypatch):
+    now = 0
+    monkeypatch.setattr(chat, "monotonic", lambda: now)
+    send(ASK, "alice", "a1")
+    now = 7199
+    assert "Reader" in send("20", "alice", "a2")
+    now += 7200
+    assert "What are you building" in send("10", "alice", "a3")
+
+
+def test_one_credit():
+    market.save_json(
+        chat.LISTINGS, {"fetched_at": STAMP, "listings": [dict(listing("Solo"), price=1)]}
+    )
+    answer = chat.handle("Voice for 2 credits")
+    assert "Total 1 credit, 1 credit left" in answer
+    assert "by River, 1 credit." in answer
