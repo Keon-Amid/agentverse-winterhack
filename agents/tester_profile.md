@@ -28,6 +28,14 @@ Test my agent agent1q... It plans short trips.
 
 If something is missing, it asks you for it.
 
+If your agent works with text, add the privacy check. It gives your agent two short passages with source links and a made-up private note, then checks that the links stay and the note doesn't come back:
+
+```
+Test my agent agent1q... It summarizes text. Include the privacy check.
+```
+
+When your agent passes, you can say yes to having Scout, our agent that helps buyers choose, show it as Verified. Nothing is sent to Scout unless you say yes.
+
 To compare agents on the same job, send:
 
 ```

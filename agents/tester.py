@@ -35,6 +35,8 @@ from agents.scoring import Ask, Report, ScoringError, ask_asi_one, run_job, run_
 
 MAILBOX_WAIT_SECONDS = 600
 PORT = 8002
+SCOUT = "agent1qgwy7kj2gzljs2j4p000u9p9ga4qam7zqv2sq7mjy8vsdusjj7evcqhdcf6"
+PRIVACY_JOB = Path(__file__).parent.parent / "examples" / "job.json"
 REPORTS = Path("out/tester")  # the latest report on each agent tested in chat
 
 
@@ -119,7 +121,11 @@ def make_tester(on_request=None) -> tuple[Agent, Callable[..., Awaitable[Answer]
 
 def save(report: Report, path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asdict(report), indent=2, ensure_ascii=False) + "\n")
+    path.write_text(to_json(report) + "\n")
+
+
+def to_json(report: Report) -> str:
+    return json.dumps(asdict(report), indent=2, ensure_ascii=False)
 
 
 async def score(ask: Ask, address: str, claim: str, job: Job | None) -> Report:
@@ -156,8 +162,15 @@ def serve():
         save(report, REPORTS / f"{address}-{'job' if job else 'check'}.json")
         return report
 
+    async def share(report: Report) -> bool:
+        answer = await ask(SCOUT, to_json(report))
+        recorded = (answer.text or "").startswith("Recorded")
+        if not recorded:
+            agent._logger.warning(f"Scout did not record a report: {describe(answer)}")
+        return recorded
+
     agent, ask = make_tester(on_request)
-    desk = FrontDesk(test, ask_asi_one, agent.address)
+    desk = FrontDesk(test, ask_asi_one, agent.address, share, Job.load(PRIVACY_JOB))
     agent.run()
 
 

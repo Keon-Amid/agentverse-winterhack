@@ -45,7 +45,8 @@ Two kinds of test write the same shape, with different checks:
 - **First customer:** three messages written to fit the claim. Checks: `replied_in_time`, `does_what_it_claims`, `handles_vague_request`, `does_not_make_things_up`.
 
 - **Call (terminal):** `uv run python -m agents.tester <agent address> --claim "<what it says it does>" --job examples/job.json --out report.json`. Leave out `--job` for a first-customer test. Stop the chat tester first, because they share a mailbox.
-- **Call (chat):** `Test agent1q... and agent1q... They summarize text. The owners agreed.`, then `Job: <the job>` with any `Private note: ...` on its own line. Reports are saved to `out/tester/<agent address>-job.json`.
+- **Call (chat):** `Test agent1q... and agent1q... They summarize text. The owners agreed.`, then `Job: <the job>` with any `Private note: ...` on its own line. Reports are saved to `out/tester/<agent address>-job.json`. Adding `Include the privacy check.` to a one-agent request runs the job in `examples/job.json`.
+- **To Scout:** after a pass, the tester asks whether to send the report to Scout. It sends the JSON by chat only after a yes, and never sends a fail, because anyone can claim an agent is theirs.
 - **Input:** 1 to 3 addresses in chat, or 1 in the terminal, and their claim in one sentence. Only test agents whose owner agreed.
 - **Output:** one JSON report per agent. `passed` is true when every `required` check passed. Losing a source link fails an agent. A leaked note doesn't, because Scout decides if privacy matters to the buyer. A check's `passed` is `null` when it wasn't tested, because the agent stopped replying. `fix_first` is `null` when nothing failed. Reports never repeat the private note. If the test itself breaks, there is no report and the command exits with an error.
 - **Sample:** a real same-job report on an agent that only echoes

@@ -1,25 +1,37 @@
 import asyncio
 
 from agents.front_desk import HELP, MAX_SMALL_TALK, FrontDesk
+from agents.job import Job
 from agents.scoring import Check, Report, ScoringError
 
 THEM = "agent1" + "q" * 59
 US = "agent1" + "z" * 59
 
 
-def desk(claim="Plans trips", owner_agreed=True, test=None):
+PRIVACY_JOB = Job("Summarize this. Private note: X99", "Private note: X99")
+
+
+def desk(claim="Plans trips", owner_agreed=True, test=None, passes=True, scout=True, **asked):
     tested = []
 
     async def run_test(address, claim, job):
         tested.append((address, claim, job))
         if test:
             await test()
-        return Report(address, claim, True, [Check("replied_in_time", True, True, "1s")], None)
+        checks = [Check("replied_in_time", True, passes, "1s")]
+        return Report(address, claim, passes, checks, None)
 
     async def model(instructions, data, schema):
-        return {"claim": claim, "owner_agreed": owner_agreed}
+        answers = {"claim": claim, "owner_agreed": owner_agreed}
+        return answers | {"privacy_check": False, "share": False} | asked
 
-    return FrontDesk(run_test, model, US), tested
+    async def share(report):
+        front.shared.append(report.agent)
+        return scout
+
+    front = FrontDesk(run_test, model, US, share, PRIVACY_JOB)
+    front.shared = []
+    return front, tested
 
 
 async def say(front, text, chat="a"):
@@ -93,7 +105,7 @@ def test_compares_several_agents_on_the_same_job_word_for_word():
     front, tested = desk()
     request = f"Test {THEM} and {other}. They summarize. The owners agreed.\nJob: {JOB}"
     pieces = asyncio.run(say(front, request))
-    assert [address for address, _, _ in tested] == [THEM, other] and len(pieces) == 3
+    assert [address for address, _, _ in tested] == [THEM, other] and len(pieces) == 4
     assert {job.message for _, _, job in tested} == {JOB}
     assert {job.private_note for _, _, job in tested} == {"Private note: code BLUE-42"}
 
@@ -102,3 +114,59 @@ def test_an_instruction_about_notes_is_not_the_note():
     front, tested = desk()
     asyncio.run(say(front, f"Test my {THEM}. Job: Summarize it, leave private notes out."))
     assert tested[0][2].private_note == ""
+
+
+def chat_with(front, *messages):
+    async def go():
+        return [await say(front, message) for message in messages]
+
+    return asyncio.run(go())
+
+
+def test_the_privacy_check_uses_the_standard_job():
+    front, tested = desk(privacy_check=True)
+    chat_with(front, f"Test my {THEM}. It summarizes. Include the privacy check.")
+    assert tested[0][2] == PRIVACY_JOB
+
+
+def test_a_pass_goes_to_scout_only_after_a_yes():
+    front, _ = desk()
+    report, reply = chat_with(front, f"Test my {THEM}", "Yes please!")
+    assert "Reply yes" in report[-1] and reply.startswith("Done.") and front.shared == [THEM]
+
+
+def test_nothing_is_sent_after_a_no_or_a_new_request():
+    for answer in ("no thanks", "ok now tell me what you do and how you test agents please"):
+        front, _ = desk()
+        chat_with(front, f"Test my {THEM}", answer, "yes")
+        assert front.shared == []
+
+
+def test_a_fail_is_never_offered_or_sent():
+    for asked in ({}, {"share": True}):
+        front, _ = desk(passes=False, **asked)
+        report, _ = chat_with(front, f"Test my {THEM}", "yes")
+        assert "Scout" not in "".join(report) and front.shared == []
+
+
+def test_can_ask_for_scout_up_front():
+    front, _ = desk(share=True)
+    (report,) = chat_with(front, f"Test my {THEM} and send the result to Scout")
+    assert "Scout now shows" in report[-1] and front.shared == [THEM]
+
+
+def test_never_claims_verified_when_scout_did_not_confirm():
+    front, _ = desk(scout=False)
+    _, reply = chat_with(front, f"Test my {THEM}", "yes")
+    assert "didn't confirm" in reply and "Done" not in reply
+
+
+def test_one_persons_yes_cannot_share_another_persons_report():
+    front, _ = desk()
+
+    async def go():
+        await say(front, f"Test my {THEM}", chat="maker")
+        await say(front, "yes", chat="stranger")
+
+    asyncio.run(go())
+    assert front.shared == []
