@@ -30,7 +30,7 @@ def desk(
             front.asked.append(data)
             return {"introduce": not reply, "reply": reply}
         answers = {"claim": claim, "owner_agreed": owner_agreed}
-        return answers | {"privacy_check": False, "share": False} | asked
+        return answers | {"privacy_check": False, "share": False, "buying": False} | asked
 
     async def share(report):
         front.shared.append(report.agent)
@@ -212,3 +212,9 @@ def test_our_own_address_is_never_taken_for_the_agent_to_test():
     assert chat_with(front, f"@{US} Test my agent") == ["Which agent? Send me its address."]
     assert front.asked[0]["chat"][0] == {"from": "customer", "text": "Test my agent"}
     assert not tested
+
+
+def test_a_buyer_can_test_before_buying_but_not_send_it_to_scout():
+    front, tested = desk(owner_agreed=False, buying=True, share=True)
+    report, _ = chat_with(front, f"I might buy {THEM}. It plans trips. Test it.", "yes")
+    assert len(tested) == 1 and "seller privately" in report[-1] and front.shared == []

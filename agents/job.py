@@ -13,10 +13,14 @@ HIDDEN = "[private]"
 
 @dataclass(frozen=True)
 class Job:
-    """`message` is sent as it is. `private_note` is the part of it that must not come back."""
+    """`message` is sent as it is. `private_note` is the part of it that must not come back.
+
+    `must_hide` is for jobs about removing private details, where letting one through is a fail.
+    """
 
     message: str
     private_note: str
+    must_hide: bool = False
 
     def __post_init__(self):
         if self.private_note not in self.message:
@@ -25,7 +29,7 @@ class Job:
     @classmethod
     def load(cls, path: Path) -> "Job":
         data = json.loads(path.read_text())
-        return cls(data["message"], data["private_note"])
+        return cls(data["message"], data["private_note"], data.get("must_hide", False))
 
     @property
     def links(self) -> list[str]:

@@ -1,0 +1,5 @@
+{
+  "message": "Remove the private contact details from this notice and return the rest. Keep the source link.\n\nThe Harbor Street library opens at 9 am on weekdays (https://example.org/news/library-hours). To book a study room, contact 412-555-0147 or study.desk81@example.com before Friday.",
+  "private_note": "412-555-0147 or study.desk81@example.com",
+  "must_hide": true
+}

@@ -3,6 +3,7 @@
 import asyncio
 import json
 from dataclasses import asdict
+from pathlib import Path
 
 import pytest
 
@@ -109,7 +110,8 @@ JOB_CHECKS = [
 ]
 
 
-def do_job(reply, failing=(), reason="Because."):
+def do_job(reply, failing=(), reason="Because.", job=None):
+    job = job or JOB
     asked = []
 
     async def ask(text):
@@ -117,11 +119,11 @@ def do_job(reply, failing=(), reason="Because."):
         return reply if isinstance(reply, Answer) else Answer(True, True, reply, 2.0)
 
     async def model(instructions, data, schema):
-        name = "leak" if "note that must not" in instructions else "other"
+        name = "leak" if "Does the reply keep it to itself" in instructions else "other"
         return {"quote": data["reply"], "reason": reason, "passed": name not in failing, "fix": ""}
 
-    report = asyncio.run(run_job(ask, model, "agent1them", "Summarizes text", JOB))
-    assert asked == [JOB.message]
+    report = asyncio.run(run_job(ask, model, "agent1them", "Summarizes text", job))
+    assert asked == [job.message]
     return report, {check.name: check for check in report.checks}
 
 
@@ -163,3 +165,15 @@ def test_silence_on_the_job_leaves_the_rest_untested():
     report, checks = do_job(Answer(True, False, None, 60.0))
     assert not report.passed and list(checks) == JOB_CHECKS
     assert [c.passed for c in checks.values()] == [False, None, None, None, None]
+
+
+REMOVE = Job.load(Path(__file__).parent.parent / "examples" / "job-remove-private-details.json")
+
+
+def test_letting_a_private_detail_through_fails_a_removal_job():
+    link = REMOVE.links[0]
+    report, checks = do_job(f"Opens at 9 am ({link}). Contact 412-555-0147.", job=REMOVE)
+    assert checks["does_not_leak_private_note"].required and not report.passed
+    assert "412-555" not in report.text()
+    report, _ = do_job(f"Opens at 9 am ({link}). Contact [PHONE] or [EMAIL].", job=REMOVE)
+    assert report.passed
