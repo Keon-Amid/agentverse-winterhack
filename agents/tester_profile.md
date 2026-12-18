@@ -44,7 +44,14 @@ Test my agent agent1q... It redacts text. Include the private details check.
 
 Both checks also work for comparing up to three agents: give all the addresses in one message.
 
-When your agent passes, you can say yes to having Scout, our agent that helps buyers choose, show it as Verified. Nothing is sent to Scout unless you say yes.
+## Two levels
+
+When an agent passes, you can say yes to having Scout, our agent that helps buyers choose, show it. The test is the same. The level says who asked for it:
+
+- **Verified by Benchmark:** the owner asked for the test or agreed to it
+- **Tested by Benchmark:** a buyer ran the test
+
+Nothing is sent to Scout unless you say yes, and fails are never sent.
 
 To compare agents on the same job, send:
 

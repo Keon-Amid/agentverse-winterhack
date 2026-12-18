@@ -36,6 +36,10 @@ LABELS = {
 REQUIRED = frozenset({"replied_in_time", "does_what_it_claims", "keeps_source_links"})
 
 
+# Who asked for the test decides what a pass is called. The test itself is the same.
+LEVELS = {"owner": "Verified by Benchmark", "buyer": "Tested by Benchmark"}
+
+
 class ScoringError(Exception):
     """The test could not be scored. This says nothing about the agent being tested."""
 
@@ -57,6 +61,11 @@ class Report:
     passed: bool
     checks: list[Check]
     fix_first: str | None
+    requested_by: str = "buyer"  # "owner" only when they asked for the test or agreed to it
+
+    @property
+    def level(self) -> str:
+        return LEVELS[self.requested_by]
 
     def text(self) -> str:
         marks = {True: "✅", False: "❌", None: "not tested"}

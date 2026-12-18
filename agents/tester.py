@@ -14,7 +14,7 @@ import socket
 import sys
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -182,8 +182,9 @@ def serve():
             except Exception:
                 ctx.logger.exception("Could not deliver chat reply")
 
-    async def test(address: str, claim: str, job: Job | None) -> Report:
+    async def test(address: str, claim: str, job: Job | None, requested_by: str) -> Report:
         report = await score(lambda message: ask(address, message), address, claim, job)
+        report = replace(report, requested_by=requested_by)
         save(report, REPORTS / f"{address}-{'job' if job else 'check'}.json")
         return report
 

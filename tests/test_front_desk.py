@@ -17,12 +17,12 @@ def desk(
 ):
     tested = []
 
-    async def run_test(address, claim, job):
+    async def run_test(address, claim, job, requested_by):
         tested.append((address, claim, job))
         if test:
             await test()
         checks = [Check("replied_in_time", True, passes, "1s")]
-        return Report(address, claim, passes, checks, None)
+        return Report(address, claim, passes, checks, None, requested_by)
 
     async def model(instructions, data, schema):
         if "reply" in schema["properties"]:
@@ -39,12 +39,13 @@ def desk(
 
     async def share(report):
         front.shared.append(report.agent)
+        front.levels.append(report.level)
         if isinstance(scout, Exception):
             raise scout
         return scout
 
     front = FrontDesk(run_test, model, US, share, PRIVACY_JOB, REMOVAL_JOB)
-    front.shared, front.asked = [], []
+    front.shared, front.levels, front.asked = [], [], []
     return front, tested
 
 
@@ -221,10 +222,18 @@ def test_our_own_address_is_never_taken_for_the_agent_to_test():
     assert not tested
 
 
-def test_a_buyer_can_test_before_buying_but_not_send_it_to_scout():
-    front, tested = desk(owner_agreed=False, buying=True, share=True)
+def test_who_asked_for_the_test_decides_the_level():
+    for owner, level in ((True, "Verified by Benchmark"), (False, "Tested by Benchmark")):
+        front, _ = desk(owner_agreed=owner, buying=not owner)
+        report, reply = chat_with(front, f"Test {THEM}. It plans trips.", "yes")
+        assert f"as {level}?" in report[-1] and reply == f"Done. Scout now shows it as {level}."
+        assert front.levels == [level]
+
+
+def test_a_buyers_fail_stays_between_them_and_the_seller():
+    front, _ = desk(owner_agreed=False, buying=True, passes=False, share=True)
     report, _ = chat_with(front, f"I might buy {THEM}. It plans trips. Test it.", "yes")
-    assert len(tested) == 1 and "seller privately" in report[-1] and front.shared == []
+    assert "seller privately" in report[-1] and front.shared == []
 
 
 def test_a_buyer_can_compare_agents_on_the_private_details_check():

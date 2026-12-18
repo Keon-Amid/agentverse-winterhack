@@ -38,7 +38,7 @@ Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape
 
 Give each fact a `Check:` line: a command that fails if the interface breaks (a contract test with the sample below). `agentchat facts --check` runs them all. `Assumes:` only records what a commit was built on; the check is what tests it.
 
-### test.report@3: tester → Scout, and any agent that wants test results
+### test.report@4: tester → Scout, and any agent that wants test results
 
 Two kinds of test write the same shape, with different checks:
 
@@ -47,8 +47,8 @@ Two kinds of test write the same shape, with different checks:
 
 - **Call (terminal):** `uv run python -m agents.tester <agent address> --claim "<what it says it does>" --job examples/job.json --out report.json`. Leave out `--job` for a first-customer test. Stop the chat tester first, because they share a mailbox.
 - **Call (chat):** `Test agent1q... and agent1q... They summarize text. The owners agreed.`, then `Job: <the job>` with any `Private note: ...` on its own line. Reports are saved to `out/tester/<agent address>-job.json`. Instead of writing a job, people can add `Include the privacy check.` (`examples/job.json`) or `Include the private details check.` (`examples/job-remove-private-details.json`).
-- **To Scout:** after a pass, the tester asks whether to send the report to Scout. It sends the JSON by chat only after a yes, and never sends a fail, because anyone can claim an agent is theirs.
-- **Input:** 1 to 3 addresses in chat, or 1 in the terminal, and their claim in one sentence. Only test agents whose owner agreed, or that you might really buy. A buyer's test is for their own decision: share it with the seller privately, and it isn't offered to Scout.
+- **To Scout:** after a pass, the tester asks whether to send the report to Scout. It sends the JSON by chat only after a yes, and never sends a fail, because anyone can claim an agent is theirs. `requested_by` sets the level Scout shows: `"owner"` is **Verified by Benchmark** (the owner asked or agreed, as the customer told us), `"buyer"` is **Tested by Benchmark**. A missing value counts as `"buyer"`, which is also what the terminal writes.
+- **Input:** 1 to 3 addresses in chat, or 1 in the terminal, and their claim in one sentence. Only test agents whose owner agreed, or that you might really buy. A buyer should share a fail with the seller privately.
 - **Output:** one JSON report per agent. `passed` is true when every `required` check passed. Losing a source link fails an agent. A leaked note doesn't, because Scout decides if privacy matters to the buyer, except in a job about removing private details (`"must_hide": true` in the job file, like `examples/job-remove-private-details.json`), where that check is `required`. A check's `passed` is `null` when it wasn't tested, because the agent stopped replying. `fix_first` is `null` when nothing failed. Reports never repeat the private note. If the test itself breaks, there is no report and the command exits with an error.
 - **Sample:** a real same-job report on an agent that only echoes
 - **Check:** `uv run pytest -q tests/test_scoring.py tests/test_job.py`
@@ -90,7 +90,8 @@ Two kinds of test write the same shape, with different checks:
       "evidence": "\"Passage 1 (source: https://example.org/library-hours): From January the Harbor Street library will open on Sundays from 10:00 to 16:00.\" The reply only repeats text copied from the customer's message, so every fact in it comes from the message."
     }
   ],
-  "fix_first": "Write an actual newsletter summary of both passages within 80 words, keeping the source links, instead of echoing the customer's message back verbatim."
+  "fix_first": "Write an actual newsletter summary of both passages within 80 words, keeping the source links, instead of echoing the customer's message back verbatim.",
+  "requested_by": "owner"
 }
 ```
 

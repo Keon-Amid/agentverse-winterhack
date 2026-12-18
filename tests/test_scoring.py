@@ -45,7 +45,7 @@ def score(failing=(), reply="Day 1: Asakusa. Day 2: Shibuya.", quote="Day 1: Asa
 def test_report_shape_matches_the_contract():
     report, sent = score()
     data = json.loads(json.dumps(asdict(report)))
-    assert set(data) == {"agent", "claim", "passed", "checks", "fix_first"}
+    assert set(data) == {"agent", "claim", "passed", "checks", "fix_first", "requested_by"}
     assert [c["name"] for c in data["checks"]] == ["replied_in_time", *QUESTION_FOR]
     assert all(set(c) == {"name", "required", "passed", "evidence"} for c in data["checks"])
     assert [c["required"] for c in data["checks"]] == [True, True, False, False]
