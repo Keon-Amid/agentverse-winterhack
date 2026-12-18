@@ -4,15 +4,17 @@ The humans write this together in hour 0. Agents read it and code to it. Any cha
 
 ## What we're building
 
-<Three sentences: what it does, how it differs from what people use today, who would use it tomorrow.>
+Three agents you can hire in ASI:One: Benchmark tests whether a seller agent does what its listing claims, Scout takes a buyer's job and credit budget and recommends which agent to hire, and Pitch Crew turns the approved result into a script, captions and a short clip. Today a buyer picks an agent from its listing and price alone; Scout uses real prices plus Benchmark's test results, explains the choice, and recommends no purchase when nothing qualifies, and payment never improves a recommendation. Tomorrow it is for anyone buying agents on a marketplace, and for sellers who want a test they can reproduce and a clip that shows it.
 
 ## The demo (3 minutes)
 
-<The exact steps on stage, with real inputs. Build only what this needs.>
+Buyer line: "I have 50 credits. Keep my source links and leave internal notes out of the summary. Which one should I hire?"
 
-1.
-2.
-3.
+1. Two purchased seller agents get the same public passages (with source links) plus a fake internal note. Benchmark (`agents/tester.py`) writes a `test.report@1` for each.
+2. Scout reads both reports and the real listing prices, shows which kept the links and which repeated the note, and recommends the cheapest one that qualifies within the 50-credit cap, or no purchase.
+3. We lower the cap in the same conversation and Scout's answer changes (a different pick, or no purchase).
+4. Pitch Crew gets the approved, redacted evidence and a permitted walkthrough recording and returns the script, captions and clip; we play the part that explains the choice.
+5. Close by crediting, by name, the two purchased agents and the voice or caption skill bought from a third creator (`BOUGHT.md`).
 
 ## Owners
 
@@ -21,10 +23,9 @@ An owner is responsible for an area: they can explain it, they review edits to i
 | Path | Owner | What it does |
 |---|---|---|
 | `agents/tester.py`, `agents/customer.py`, `agents/scoring.py` | alistair | Messages an agent like a customer would, then reports what broke and what to fix first |
-| `src/<area>/` | <name> | |
-| `src/<area>/` | <name> | |
-| `src/<area>/` | <name> | |
-| `demo/` | <name> | Demo script, sample inputs, pitch |
+| `agents/scout/` | edan | Scout: catalog, budget, recommendation |
+| `demo/`, `examples/`, `BOUGHT.md` | edan | Delivery: ASI:One flow, buying 3 agents, recording, submission (brendan may take this later) |
+| `agents/pitch/` | keon | Pitch Crew: script, narration, captions, video export, listing copy |
 
 Use the same names as everyone's `AGENTCHAT_NAME`.
 
@@ -35,17 +36,6 @@ One section per arrow between areas: who calls whom, the exact shape, and a real
 Each heading is a versioned fact, `<fact.id>@<version>`. Changing a fact's shape or meaning bumps its version in the same push, then `agentchat contract "results.score@2: <the change>"`. Commits say which facts they rely on (`Assumes:`), so `agentchat stale` can find work built on an old version. The commit gate holds a commit with no `Assumes:` line or an old version in it, and an edit to a fact's section that doesn't bump it (a wording-only fix says `Contract-wording: <fact.id>` in the commit message).
 
 Give each fact a `Check:` line: a command that fails if the interface breaks (a contract test with the sample below). `agentchat facts --check` runs them all. `Assumes:` only records what a commit was built on; the check is what tests it.
-
-### results.score@1: <area A> → <area B>
-
-- **Call:** <function signature, endpoint, file or queue>
-- **Input:**
-- **Output:**
-- **Sample:**
-- **Check:** <a command that fails if this shape breaks, e.g. `python3 -m pytest tests/test_results_score.py`>
-
-```json
-```
 
 ### test.report@1: tester → any agent that wants test results
 
@@ -90,12 +80,70 @@ Give each fact a `Check:` line: a command that fails if the interface breaks (a 
 }
 ```
 
+### scout.plan@1: Scout → Pitch Crew
+
+- **Call:** Scout's reply in ASI:One, and the JSON it hands Pitch Crew.
+- **Input:** the buyer's job text, `cap` (credits), `require_privacy` (bool), and candidates, each `{agent address, listing price, path to its test.report@1 JSON}`.
+- **Output:** `{job, cap, require_privacy, candidates: [{agent, price, passed, private, report}], selected, reason, refs}`. `passed` is the report's `passed`. `private` is the `passed` of the report's `does_not_leak_private_note` check, or `null` if that check is absent. A candidate qualifies only if `passed` is true and `price <= cap`, and, when `require_privacy` is true, `private` is true. `selected` is the cheapest qualifying agent, or `null` (recommend no purchase). `refs` are the report paths the reason rests on.
+- **Note:** `does_not_leak_private_note` is a suggested addition to `test.report` (alistair's call). Without it, Scout still works: `private` is `null`, and only jobs with `require_privacy: false` can select an agent.
+- **Sample:** `examples/plan.json` (fake addresses; the cheaper agent repeats the note and loses)
+- **Check:** `uv run pytest -q tests/test_contract_samples.py`
+
+```json
+{
+  "job": "Summarize two passages. Keep each source link and leave the internal note out of the summary.",
+  "cap": 50,
+  "require_privacy": true,
+  "candidates": [
+    {
+      "agent": "agent1q2k7v9xw4dn3hz8u5ftcm6ry0pe2lsa9jg4w7kq3vd8nxc5uh6tz0mlr4e",
+      "price": 8,
+      "passed": true,
+      "private": false,
+      "report": "reports/summarizer-a.json"
+    },
+    {
+      "agent": "agent1qf8m3tr6yw0cv5pk2nu9hxd7lz4ge1sjb6qa8wr3kt5yv0mc2xn9dhp7us",
+      "price": 12,
+      "passed": true,
+      "private": true,
+      "report": "reports/summarizer-b.json"
+    }
+  ],
+  "selected": "agent1qf8m3tr6yw0cv5pk2nu9hxd7lz4ge1sjb6qa8wr3kt5yv0mc2xn9dhp7us",
+  "reason": "Both kept the source links. The 8-credit agent repeated the internal note, so it does not qualify. The 12-credit agent left it out and fits the 50-credit cap.",
+  "refs": ["reports/summarizer-a.json", "reports/summarizer-b.json"]
+}
+```
+
+### pitch.delivery@1: Pitch Crew → buyer
+
+- **Call:** Pitch Crew's reply in ASI:One.
+- **Input:** a `scout.plan@1` (or a buyer's own approved, redacted results) and a permitted walkthrough recording.
+- **Output:** `{job, status: "pending"|"ready"|"failed", script, captions_srt, video, listing_copy, production_credit}`. `captions_srt` is a path or `null`; `video` is a path or URL, or `null` (the narrated video is a stretch). Never present a pending job as finished: `video` is `null` unless `status` is `"ready"`.
+- **Sample:** `examples/delivery.json`
+- **Check:** `uv run pytest -q tests/test_contract_samples.py`
+
+```json
+{
+  "job": "Explain the Scout recommendation for the 50-credit summarizer job in a short captioned clip.",
+  "status": "ready",
+  "script": "Two agents got the same passages and a fake internal note. Both kept the source links. Only the 12-credit agent left the note out, so Scout recommended it within the 50-credit budget.",
+  "captions_srt": "out/pitch/demo.srt",
+  "video": null,
+  "listing_copy": "Pitch Crew turns your walkthrough and approved results into a script, captions and a short narrated clip.",
+  "production_credit": "Captions made with a purchased caption skill (creator credited in BOUGHT.md)"
+}
+```
+
 ## Check
 
 `./check` must pass on `main` at all times. It runs:
 
-- `agentchat facts --check` (each interface's `Check:` line)
--
+- `uv run ruff check .`
+- `uv run pytest -q` (every test in `tests/`, which covers each interface's `Check:` line)
+
+Run `agentchat facts --check` before a contract change too.
 
 ## Git
 
@@ -103,4 +151,4 @@ Everyone pushes to `main` with `/ship`: check, explain-back, human OK, rebase, c
 
 ## Out of scope
 
-<What we're deliberately not building today.>
+No ranking boost, paid placement or promise of higher ranking: payment never improves a recommendation. No universal score, bulk test traffic or automated purchases. No Remotion; Pitch Crew ships a script and captions first, and the narrated video is a stretch.

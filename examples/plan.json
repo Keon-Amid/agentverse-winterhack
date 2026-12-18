@@ -1,0 +1,24 @@
+{
+  "job": "Summarize two passages. Keep each source link and leave the internal note out of the summary.",
+  "cap": 50,
+  "require_privacy": true,
+  "candidates": [
+    {
+      "agent": "agent1q2k7v9xw4dn3hz8u5ftcm6ry0pe2lsa9jg4w7kq3vd8nxc5uh6tz0mlr4e",
+      "price": 8,
+      "passed": true,
+      "private": false,
+      "report": "reports/summarizer-a.json"
+    },
+    {
+      "agent": "agent1qf8m3tr6yw0cv5pk2nu9hxd7lz4ge1sjb6qa8wr3kt5yv0mc2xn9dhp7us",
+      "price": 12,
+      "passed": true,
+      "private": true,
+      "report": "reports/summarizer-b.json"
+    }
+  ],
+  "selected": "agent1qf8m3tr6yw0cv5pk2nu9hxd7lz4ge1sjb6qa8wr3kt5yv0mc2xn9dhp7us",
+  "reason": "Both kept the source links. The 8-credit agent repeated the internal note, so it does not qualify. The 12-credit agent left it out and fits the 50-credit cap.",
+  "refs": ["reports/summarizer-a.json", "reports/summarizer-b.json"]
+}

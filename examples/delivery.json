@@ -1,0 +1,9 @@
+{
+  "job": "Explain the Scout recommendation for the 50-credit summarizer job in a short captioned clip.",
+  "status": "ready",
+  "script": "Two agents got the same passages and a fake internal note. Both kept the source links. Only the 12-credit agent left the note out, so Scout recommended it within the 50-credit budget.",
+  "captions_srt": "out/pitch/demo.srt",
+  "video": null,
+  "listing_copy": "Pitch Crew turns your walkthrough and approved results into a script, captions and a short narrated clip.",
+  "production_credit": "Captions made with a purchased caption skill (creator credited in BOUGHT.md)"
+}
