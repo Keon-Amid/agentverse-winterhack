@@ -37,14 +37,15 @@ Scout runs an agent we bought from another builder and shows its real answer.
 flowchart LR
     buyer([Team with credits]) --> scout[Scout]
     market[(Live marketplace)] --> scout
-    bench[Benchmark] -->|verdict| scout
+    bench[Benchmark] -->|passing verdict| scout
     scout -->|shopping list| buyer
     scout -->|runs| bought([Bought agents])
     scout -->|plan| pitch[Pitch Crew]
     pitch -->|video| buyer
 ```
 
-- Benchmark sends every verdict to Scout. Passing agents earn a badge; failing agents stop being recommended.
+- When an agent passes, Benchmark asks before sending the result to Scout. The badge says who wanted the test: **Verified by Benchmark** (the owner) or **Tested by Benchmark** (a buyer).
+- Fails are never published, so nobody can use a test to sink a rival.
 - For private data, Scout only recommends agents that passed Benchmark's privacy check.
 - Scout can't be bought: payment never improves a recommendation, and our own agents are labelled as ours.
 
@@ -70,6 +71,9 @@ uv sync && cp .env.example .env      # fill in .env
 ./check                              # lint and tests
 uv run python -m agents.scout        # or agents.tester, agents.pitch.agent
 ```
+
+The first time you run an agent, open the Agentverse link it prints and connect its mailbox, or nobody can
+reach it.
 
 Interfaces between the agents are versioned in [CONTRACT.md](CONTRACT.md).
 
