@@ -1,5 +1,4 @@
 import asyncio
-import io
 import json
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
@@ -12,12 +11,17 @@ SAMPLE = Path(__file__).parent / "fixtures/scout/public.json"
 
 
 def test_public_catalog(monkeypatch, tmp_path):
-    get = Mock(return_value=io.BytesIO(SAMPLE.read_bytes()))
-    monkeypatch.setattr(market, "urlopen", get)
+    connection = Mock()
+    response = connection.return_value.getresponse.return_value
+    response.status = 200
+    response.read.return_value = SAMPLE.read_bytes()
+    monkeypatch.setattr(market, "HTTPSConnection", connection)
     monkeypatch.setattr(market, "LISTINGS", tmp_path / "listings.json")
     assert market.refresh() == 2
+    assert connection.call_args.kwargs["timeout"] == 10
+    get = connection.return_value.request
     get.assert_called_once()
-    assert get.call_args.args[0].full_url == market.SOURCE
+    assert get.call_args.args == ("GET", "/api/marketplace/catalog?type=&search=")
     snapshot = json.loads(market.LISTINGS.read_text())
     assert set(snapshot) == {"fetched_at", "source", "listings"}
     travel, elf = snapshot["listings"]
@@ -37,7 +41,7 @@ def test_refresh_preserves_snapshot(monkeypatch, tmp_path, payload):
     path = tmp_path / "listings.json"
     path.write_text("previous")
     monkeypatch.setattr(market, "LISTINGS", path)
-    monkeypatch.setattr(market, "urlopen", Mock(return_value=io.BytesIO(payload)))
+    monkeypatch.setattr(market, "fetch", lambda: json.loads(payload))
     with pytest.raises(ValueError):
         market.refresh()
     assert path.read_text() == "previous"

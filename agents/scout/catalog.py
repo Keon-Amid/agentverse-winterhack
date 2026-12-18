@@ -24,6 +24,17 @@ def _validate(data, where, **fields):
             raise ValueError(f"{where}: empty {key}")
 
 
+def validate_report(data, path):
+    result = (bool, type(None))
+    _validate(
+        data, path, agent=str, claim=str, passed=bool, checks=list, fix_first=(str, type(None))
+    )
+    for i, check in enumerate(data["checks"]):
+        _validate(check, f"{path} check {i}", name=str, required=bool, passed=result, evidence=str)
+    if "name" in data:
+        _validate(data, path, name=str)
+
+
 def _evidence(path: Path, agent: str, *, probe=False) -> dict:
     data = _read(path)
     result = (bool, type(None))
@@ -32,13 +43,7 @@ def _evidence(path: Path, agent: str, *, probe=False) -> dict:
         if data["suite"] != "links-v1":
             raise ValueError(f"{path}: expected suite links-v1")
     else:
-        _validate(
-            data, path, agent=str, claim=str, passed=bool, checks=list, fix_first=(str, type(None))
-        )
-        for i, check in enumerate(data["checks"]):
-            _validate(
-                check, f"{path} check {i}", name=str, required=bool, passed=result, evidence=str
-            )
+        validate_report(data, path)
     if data["agent"] != agent:
         raise ValueError(f"{path}: agent does not match catalog")
     return data

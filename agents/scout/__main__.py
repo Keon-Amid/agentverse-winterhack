@@ -12,7 +12,7 @@ from uagents_core.contrib.protocols.chat import (
 )
 
 from agents.common import chat_reply
-from agents.scout.chat import respond
+from agents.scout.chat import refresh_market, respond, startup
 
 chat = Protocol(spec=chat_protocol_spec)
 
@@ -44,5 +44,11 @@ if __name__ == "__main__":
         port=8003,
         mailbox=True,
     )
+    startup()
+
+    @agent.on_interval(period=180)
+    async def refresh_listings(ctx: Context):
+        await refresh_market()
+
     agent.include(chat, publish_manifest=True)
     agent.run()

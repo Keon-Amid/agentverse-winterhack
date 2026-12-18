@@ -1,5 +1,6 @@
 import asyncio
 import json
+from datetime import datetime
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -34,7 +35,7 @@ def offline(tmp_path, monkeypatch):
     monkeypatch.delenv("ASI_ONE_API_KEY", raising=False)
     monkeypatch.setattr(chat, "_previous", None)
     monkeypatch.setattr(chat, "PLAN", tmp_path / "plan.json")
-    monkeypatch.setattr(chat, "_load", lambda: ROWS)
+    monkeypatch.setattr(chat, "_load", lambda: (ROWS, datetime(2026, 12, 18, 13, 3)))
     monkeypatch.setattr(github, "_fetch", Mock(side_effect=AssertionError("unexpected fetch")))
 
 
@@ -78,8 +79,14 @@ def test_project_total_and_creators():
     assert "Total 55 credits, 0 credits left" in answer
     assert "Trips" not in answer and "Voice Studio" not in answer
     assert answer.count("Not tested") == 3
-    assert "Reader by River, 20 credits — Not tested — Records narration" in answer
-    assert answer.splitlines()[-2:] == [chat.TESTING, chat.PAYMENT]
+    assert "- **Reader** by River, 20 credits. Not tested. Records narration." in answer
+    blocks = answer.split("\n\n")
+    assert all(block.startswith("- **") for block in blocks[1:4])
+    assert blocks[-3:] == [
+        chat.TESTING,
+        chat.PAYMENT,
+        "Based on 5 marketplace listings as of 13:03.",
+    ]
     assert len(answer) < 1500
     answer = chat.handle("What if I only have 30 credits?")
     assert set(plan()["shopping_list"]) == {"Subtitles", "Reader"}
@@ -178,8 +185,8 @@ def test_short_description_and_single_job():
 
 def test_failed_matches_never_appear_in_reply(monkeypatch):
     bad = dict(ROWS[0], report="bad.json", report_data={"passed": False})
-    monkeypatch.setattr(chat, "_load", lambda: [bad, ROWS[1]])
+    monkeypatch.setattr(chat, "_load", lambda: ([bad, ROWS[1]], datetime.now()))
     answer = chat.handle("Voice for 60 credits")
-    assert "Voice Studio" not in answer and "Reader by River" in answer
+    assert "Voice Studio" not in answer and "- **Reader** by River" in answer
     assert answer.count("failed Benchmark") == 1
     assert plan()["refs"] == ["bad.json"] and len(plan()["candidates"]) == 1

@@ -1,0 +1,158 @@
+import asyncio
+import json
+import threading
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from agents.common import chat_reply
+from agents.scout import chat, market, reports
+from agents.scout.__main__ import on_chat
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures/scout"
+ADDRESS = "agent1qgm0l02dd0tka737ad7gt3qamveyfdl5k0e2tzcf4hr7xqtnk9we260juph"
+OTHER = "agent1q0663lqsvtetcsspktcmn6s63vstst0qtn8gqja5rdnwusy8zjtkw3d3gq8"
+STAMP = "2026-12-18T21:03:00+00:00"
+ASK = "Voice for 20 credits"
+
+
+def listing(name, address=None):
+    return {
+        "name": name,
+        "agent": address,
+        "creator": "River",
+        "price": 15,
+        "description": "Records narration",
+    }
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ASI_ONE_API_KEY", raising=False)
+    monkeypatch.setattr(chat, "_snapshot", None)
+    monkeypatch.setattr(chat, "_reports", {})
+    monkeypatch.setattr(chat, "_previous", None)
+    monkeypatch.setattr(chat, "LISTINGS", tmp_path / "committed.json")
+    rows = [listing("Reader"), listing("Studio", ADDRESS)]
+    market.save_json(chat.LISTINGS, {"fetched_at": STAMP, "listings": rows})
+
+
+def report(**changes):
+    data = json.loads((FIXTURES / "clear.json").read_text())
+    return {**data, "agent": ADDRESS, **changes}
+
+
+def send(text, sender=chat.BENCHMARK):
+    ctx = SimpleNamespace(send=AsyncMock(), session="session")
+    asyncio.run(on_chat(ctx, sender, chat_reply(text)))
+    return ctx.send.await_args_list[-1].args[1].content[0].text
+
+
+@pytest.mark.parametrize("separator", [": ", " - "])
+def test_markdown_and_time(separator):
+    title = "Studio" + separator + "long tagline " * 8
+    market.save_json(
+        chat.LISTINGS, {"fetched_at": STAMP, "listings": [listing(title), listing("B")]}
+    )
+    blocks = chat.handle(ASK).split("\n\n")
+    assert len(blocks[0]) < 100
+    assert blocks[1] == "- **Studio** by River, 15 credits. Not tested. Records narration."
+    local = datetime.fromisoformat(STAMP).astimezone()
+    assert blocks[2:] == [
+        chat.TESTING,
+        chat.PAYMENT,
+        f"Based on 2 marketplace listings as of {local:%H:%M}.",
+    ]
+    assert json.loads(chat.PLAN.read_text())["selected"] == title
+    assert chat._short_name("AB: " + "x" * 80) == "AB: " + "x" * 56 + "…"
+
+
+@pytest.mark.parametrize("hour, expected", [(20, "Reader"), (21, "Reader"), (22, "Updated")])
+def test_startup_chooses_newest_fetch(hour, expected):
+    market.save_json(
+        market.RUNTIME,
+        {"fetched_at": STAMP.replace("T21", f"T{hour}"), "listings": [listing("Updated")]},
+    )
+    chat.startup()
+    assert f"**{expected}**" in chat.handle(ASK)
+
+
+def test_refresh_and_failure(caplog):
+    original = chat.LISTINGS.read_bytes()
+    chat.startup()
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_fetch():
+        started.set()
+        assert release.wait(5)
+        return json.loads((FIXTURES / "public.json").read_text())
+
+    async def exercise():
+        refresh = asyncio.create_task(chat.refresh_market(slow_fetch))
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            assert "**Reader**" in await chat.respond(ASK)
+        finally:
+            release.set()
+        await refresh
+
+    asyncio.run(exercise())
+    saved = market.RUNTIME.read_bytes()
+    assert chat._snapshot == json.loads(saved)
+    assert "Roamie" in chat.handle("Travel for 10 credits")
+    failure = Mock(side_effect=TimeoutError("offline"))
+    asyncio.run(chat.refresh_market(failure))
+    failure.assert_called_once()
+    assert len(caplog.records) == 1 and caplog.records[0].levelname == "WARNING"
+    assert market.RUNTIME.read_bytes() == saved and chat.LISTINGS.read_bytes() == original
+    market.RUNTIME.unlink()
+    assert "Roamie" in chat.handle("Travel for 10 credits")
+
+
+def test_sender_persistence_and_ranking():
+    data = report()
+    data["checks"][0]["evidence"] = "x" * 4100
+    text = f"From {chat.BENCHMARK}\n```json\n{json.dumps(data)}\n```"
+    assert "**Reader**" in chat.handle(ASK)
+    denied = send(text, OTHER)
+    assert "Only Benchmark can submit test results" in denied and chat.TESTING in denied
+    assert not reports.REPORTS.exists() and not chat._reports
+    assert send(text) == f"Recorded: {ADDRESS} passed"
+    path = reports.REPORTS / f"{ADDRESS}.json"
+    assert json.loads(path.read_text()) == data
+    assert "**Studio** by River, 15 credits. Verified by Benchmark." in chat.handle(ASK)
+    chat._reports.clear()
+    chat.startup()
+    path.unlink()
+    assert "**Studio**" in chat.handle(ASK)
+    plan = json.loads(chat.PLAN.read_text())
+    assert plan["candidates"][0]["private"] is True and plan["refs"] == [str(path)]
+    data["passed"] = data["checks"][0]["passed"] = False
+    data["fix_first"] = "Try again."
+    assert send(json.dumps(data)) == f"Recorded: {ADDRESS} failed"
+    answer = chat.handle(ASK)
+    assert "**Reader**" in answer and "Studio" not in answer and "failed Benchmark" in answer
+
+
+@pytest.mark.parametrize("key", ["name", "claim"])
+def test_name_only_when_no_address(key):
+    rows = [listing("Studio", OTHER), listing("Booth")]
+    market.save_json(chat.LISTINGS, {"fetched_at": STAMP, "listings": rows})
+    assert send(json.dumps(report(**{key: "sTuDiO"}))) == f"Recorded: {ADDRESS} passed"
+    assert "Not tested" in chat.handle(ASK)
+    send(json.dumps(report(**{key: "BOOTH"})))
+    assert "**Booth** by River, 15 credits. Verified" in chat.handle(ASK)
+    assert json.loads(chat.PLAN.read_text())["candidates"][0]["agent"] == ADDRESS
+
+
+@pytest.mark.parametrize(
+    "changes", [{"agent": "../bad"}, {"passed": 1}, {"checks": [{}]}, {"passed": False}]
+)
+def test_invalid_report(changes):
+    assert "valid Benchmark" in send(json.dumps(report(**changes)))
+    assert not chat._reports and not reports.REPORTS.exists()

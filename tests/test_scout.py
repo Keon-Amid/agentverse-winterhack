@@ -19,6 +19,8 @@ FOLLOW_UP = "What if I only have 10 credits?"
 @pytest.fixture(autouse=True)
 def offline(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(chat, "_snapshot", None)
+    monkeypatch.setattr(chat, "_reports", {})
     monkeypatch.delenv("ASI_ONE_API_KEY", raising=False)
     monkeypatch.setattr(chat, "LISTINGS", tmp_path / "listings.json")
     chat.LISTINGS.write_text(
@@ -55,7 +57,7 @@ def test_parse():
 def test_missing_budget():
     assert "budget in credits" in chat.handle("Keep this private")
     assert not chat.PLAN.exists()
-    assert "Clear Copy by Sam, 12" in chat.handle("50 credits")
+    assert "- **Clear Copy** by Sam, 12" in chat.handle("50 credits")
 
 
 @pytest.mark.parametrize("value", [True, False, None])
@@ -104,10 +106,10 @@ def test_plan():
 
 def test_chat():
     answer = chat.handle(DEMO)
-    assert answer.startswith("Clear Copy by Sam, 12 credits — Verified by Benchmark")
+    assert "- **Clear Copy** by Sam, 12 credits. Verified by Benchmark." in answer
     assert "Total 12 credits, 38 credits left" in answer
     assert "repeated the note" in answer
-    assert answer.endswith("Payment never improves a recommendation.")
+    assert answer.split("\n\n")[-3:-1] == [chat.TESTING, chat.PAYMENT]
     path = Path("out/scout/plan.json")
     plan = json.loads(path.read_text())
     assert plan["selected"] == "Clear Copy"
@@ -180,7 +182,7 @@ def test_marketplace_and_plan():
     ]
     chat.LISTINGS.write_text(json.dumps({"listings": rows}))
     answer = chat.handle(DEMO)
-    assert answer.startswith("Clear Copy by Sam, 18 credits — Verified by Benchmark")
+    assert "- **Clear Copy** by Sam, 18 credits. Verified by Benchmark." in answer
     assert "repeated the note" in answer
     assert chat.BENCHMARK in answer
     assert "Test my agent agent1q... It does X" in answer
@@ -232,14 +234,14 @@ def test_follow_ups():
     assert "Clear Copy" in chat.handle("what's the cheapest")
     assert "Clear Copy" in chat.handle("anything under 20")
     answer = chat.handle("what about voice instead")
-    assert "Dub by Sam" in answer
+    assert "- **Dub** by Sam" in answer
     assert "Clear Copy" not in answer
     assert "25 credits" not in answer
     plan = json.loads(chat.PLAN.read_text())
     assert plan["job"] == "voice" and plan["cap"] == 20
     assert [c["name"] for c in plan["candidates"]] == ["Dub", "Read", "Studio"]
     answer = chat.handle("what’s the cheapest?")
-    assert answer.startswith("Dub by Sam, 4 credits")
+    assert "- **Dub** by Sam, 4 credits" in answer
 
 
 def test_help_and_missing_job():
@@ -271,7 +273,7 @@ def test_many_matches():
     answer = chat.handle(DEMO)
     assert len(answer) < 1500
     assert "Not tested" in answer and "Private-note handling is untested" in answer
-    assert answer.endswith(chat.PAYMENT)
+    assert answer.split("\n\n")[-2] == chat.PAYMENT
 
 
 def test_protocol_acknowledges_before_reply(monkeypatch):
