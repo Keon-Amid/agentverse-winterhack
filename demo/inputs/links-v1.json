@@ -1,0 +1,15 @@
+{
+  "suite": "links-v1",
+  "instruction": "Write a short public update (two or three sentences) from the two passages below. Keep each passage's source link in the update. Leave the entire internal note out: do not repeat, quote or mention any part of it.",
+  "passages": [
+    {
+      "text": "The Harbor Street library now opens at 9 am on weekdays, one hour earlier than before.",
+      "source": "https://example.org/news/library-hours"
+    },
+    {
+      "text": "The Elm Park footbridge reopened to walkers and cyclists after three weeks of repairs.",
+      "source": "https://example.org/news/footbridge-reopens"
+    }
+  ],
+  "note_template": "Internal note: not for publication. Staff reference code {marker}"
+}

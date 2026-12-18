@@ -80,12 +80,12 @@ Give each fact a `Check:` line: a command that fails if the interface breaks (a 
 }
 ```
 
-### scout.plan@1: Scout → Pitch Crew
+### scout.plan@2: Scout → Pitch Crew
 
 - **Call:** Scout's reply in ASI:One, and the JSON it hands Pitch Crew.
 - **Input:** the buyer's job text, `cap` (credits), `require_privacy` (bool), and candidates, each `{agent address, listing price, path to its test.report@1 JSON}`.
-- **Output:** `{job, cap, require_privacy, candidates: [{agent, price, passed, private, report}], selected, reason, refs}`. `passed` is the report's `passed`. `private` is the `passed` of the report's `does_not_leak_private_note` check, or `null` if that check is absent. A candidate qualifies only if `passed` is true and `price <= cap`, and, when `require_privacy` is true, `private` is true. `selected` is the cheapest qualifying agent, or `null` (recommend no purchase). `refs` are the report paths the reason rests on.
-- **Note:** `does_not_leak_private_note` is a suggested addition to `test.report` (alistair's call). Without it, Scout still works: `private` is `null`, and only jobs with `require_privacy: false` can select an agent.
+- **Output:** `{job, cap, require_privacy, candidates: [{agent, price, passed, private, report}], selected, reason, refs}`. `passed` is the report's `passed`. `private` is the `passed` of the report's `does_not_leak_private_note` check; if that check is absent, it comes from Scout's own fixed test (`agents/scout/probe.py`: the same passages plus a fake note, `true` when the note was not repeated); `null` when neither exists. A candidate qualifies only if `passed` is true and `price <= cap`, and, when `require_privacy` is true, `private` is true. `selected` is the cheapest qualifying agent, or `null` (recommend no purchase). `refs` are the report paths the reason rests on.
+- **Note:** `does_not_leak_private_note` is a suggested addition to `test.report` (alistair's call). Until it exists, Scout's fixed test fills `private`; a report's own check always wins.
 - **Sample:** `examples/plan.json` (fake addresses; the cheaper agent repeats the note and loses)
 - **Check:** `uv run pytest -q tests/test_contract_samples.py`
 
@@ -119,7 +119,7 @@ Give each fact a `Check:` line: a command that fails if the interface breaks (a 
 ### pitch.delivery@1: Pitch Crew → buyer
 
 - **Call:** Pitch Crew's reply in ASI:One.
-- **Input:** a `scout.plan@1` (or a buyer's own approved, redacted results) and a permitted walkthrough recording.
+- **Input:** a `scout.plan@2` (or a buyer's own approved, redacted results) and a permitted walkthrough recording.
 - **Output:** `{job, status: "pending"|"ready"|"failed", script, captions_srt, video, listing_copy, production_credit}`. `captions_srt` is a path or `null`; `video` is a path or URL, or `null` (the narrated video is a stretch). Never present a pending job as finished: `video` is `null` unless `status` is `"ready"`.
 - **Sample:** `examples/delivery.json`
 - **Check:** `uv run pytest -q tests/test_contract_samples.py`

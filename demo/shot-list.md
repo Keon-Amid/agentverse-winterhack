@@ -6,7 +6,7 @@ One row per shot, same clock as [script.md](script.md). Prices, names, passes, a
 |---|---|---|---|
 | 0:00–0:20 | ASI:One, buyer line typed into Scout | edan (delivery) | The product: the chat, the line "I have 50 credits. Keep my source links and leave internal notes out of the summary. Which one should I hire?" |
 | 0:20–0:55 | Benchmark's two `test.report@1` files (`agents/tester.py`) | alistair | Source links in the passages and in each reply. Internal note masked. Pass or fail from `<from reports/….json>`. Both purchased agents, named. |
-| 0:55–1:30 | Scout's reply and the `scout.plan@1` it hands to Pitch Crew | edan | Real listing prices. Which agent kept the links. Which repeated the note. One measured result: `<selected agent and price, or no purchase>`. Reason citing `<from reports/….json>`. |
+| 0:55–1:30 | Scout's reply and the `scout.plan@2` it hands to Pitch Crew | edan | Real listing prices. Which agent kept the links. Which repeated the note. One measured result: `<selected agent and price, or no purchase>`. Reason citing `<from reports/….json>`. |
 | 1:30–1:55 | Same ASI:One thread, cap lowered | edan | The budget change: `<new cap>`. The new answer: `<new selected, or none>`. No second test run. |
 | 1:55–2:15 | Pitch Crew's `pitch.delivery@1` reply | keon | Approved redacted evidence. Permitted walkthrough. Script and captions. Status. Clip path only when status is ready (`<video path or url, or blank>`). |
 | 2:15–2:30 | The part of the clip that explains the choice | keon | Clip audio and readable captions. If the clip is still pending, this shot stays on the script and captions. |

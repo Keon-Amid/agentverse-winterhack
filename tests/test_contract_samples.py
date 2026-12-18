@@ -1,4 +1,4 @@
-"""Contract tests for the examples/*.json samples of scout.plan@1 and pitch.delivery@1."""
+"""Contract tests for the examples/*.json samples of scout.plan@2 and pitch.delivery@1."""
 
 import json
 from pathlib import Path

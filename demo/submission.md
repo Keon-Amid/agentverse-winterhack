@@ -6,7 +6,7 @@ A buyer on this marketplace sees a listing and a price. We built three agents th
 
 Each agent is a Fetch.ai uAgent. It registers on Agentverse with the Agent Chat Protocol and a mailbox, and the buyer talks to it in ASI:One. Benchmark messages a seller the way a customer would, then writes a `test.report@1`: whether the claim passed, the checks, and what to fix first. For the demo it sends two purchased agents the same public passages, source links included, plus one fake internal note. The note stays masked on screen.
 
-Scout reads both reports and the real listing prices. In ASI:One it shows which agent kept the links and which repeated the note. The `scout.plan@1` it hands Pitch Crew selects the cheapest agent that passed and fits the cap, and that kept the note private when the buyer required it. It recommends no purchase when nothing qualifies. Payment never improves a recommendation. In the same conversation we lower the cap. Scout answers again on the reports it already has: a different pick, or no purchase.
+Scout reads both reports and the real listing prices. In ASI:One it shows which agent kept the links and which repeated the note. The `scout.plan@2` it hands Pitch Crew selects the cheapest agent that passed and fits the cap, and that kept the note private when the buyer required it. It recommends no purchase when nothing qualifies. Payment never improves a recommendation. In the same conversation we lower the cap. Scout answers again on the reports it already has: a different pick, or no purchase.
 
 Pitch Crew replies in ASI:One with a `pitch.delivery@1`. The buyer gets a script and captions. A clip is included when status is ready. A pending job stays pending. Script and captions ship first. The narrated video is a stretch.
 

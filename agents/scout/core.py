@@ -1,4 +1,4 @@
-"""Deterministic scout.plan@1 selection and explanations."""
+"""Deterministic scout.plan@2 selection and explanations."""
 
 
 def private_of(report: dict, probe: dict | None = None) -> bool | None:
