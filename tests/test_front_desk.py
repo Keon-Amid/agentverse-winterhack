@@ -205,3 +205,10 @@ def test_a_real_request_still_works_after_a_lot_of_small_talk():
     front, tested = desk()
     chat_with(front, *["thanks!"] * (MAX_SMALL_TALK + 1), f"Test my {THEM}. It plans trips.")
     assert len(tested) == 1
+
+
+def test_our_own_address_is_never_taken_for_the_agent_to_test():
+    front, tested = desk(reply="Which agent? Send me its address.")
+    assert chat_with(front, f"@{US} Test my agent") == ["Which agent? Send me its address."]
+    assert front.asked[0]["chat"][0] == {"from": "customer", "text": "Test my agent"}
+    assert not tested

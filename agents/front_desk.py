@@ -114,6 +114,8 @@ class FrontDesk:
         self._one_at_a_time = asyncio.Lock()
 
     async def answer(self, chat: Hashable, text: str) -> str | AsyncIterator[str] | None:
+        # ASI:One users reach us by mentioning our address, which is never the agent to test.
+        text = re.sub(rf"@?{self._own_address}\b", "", text).strip()
         if chat in self._busy:
             return "I'm still on your last request. The report comes next."
         self._busy.add(chat)
@@ -202,12 +204,10 @@ class FrontDesk:
         return "Scout didn't confirm it got the report. Please run the test again in a few minutes."
 
     def _addresses(self, history: list[dict], most: int) -> list[str]:
-        """The agents named most recently. Skips the tester, which people may mention to reach it."""
+        """The agents named most recently."""
         for turn in reversed(history):
-            if turn["from"] == "customer":
-                found = [a for a in ADDRESS.findall(turn["text"]) if a != self._own_address]
-                if found:
-                    return list(dict.fromkeys(found))[-most:]
+            if turn["from"] == "customer" and (found := ADDRESS.findall(turn["text"])):
+                return list(dict.fromkeys(found))[-most:]
         return []
 
 
