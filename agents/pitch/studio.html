@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pitch Crew voice booth</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;700&display=swap">
+<style>
+:root {
+  --blue: #1f1ad6; --deep: #130f9c; --ink: #07063d; --white: #fffef5;
+  --sung: #ffe500; --rec: #ff3b2f; --line: rgb(255 254 245 / .28);
+  --ease: cubic-bezier(.2, .8, .2, 1);
+}
+* { box-sizing: border-box; margin: 0 }
+[hidden] { display: none !important }
+body {
+  min-height: 100dvh; background: var(--blue); color: var(--white);
+  font: 500 17px/1.45 "Familjen Grotesk", "Avenir Next", "Segoe UI", sans-serif;
+}
+button, textarea { font: inherit; color: inherit }
+button { cursor: pointer; border: 0; background: none }
+:focus-visible { outline: 3px solid var(--sung); outline-offset: 3px }
+.btn {
+  min-height: 48px; padding: 0 22px; border-radius: 8px; font-weight: 700;
+  background: var(--deep); transition: background .15s, transform .15s var(--ease);
+}
+.btn:hover { background: var(--ink) }
+.btn:active { transform: scale(.97) }
+.btn.main { background: var(--sung); color: var(--ink) }
+.btn.main:hover { background: var(--white) }
+.btn:disabled { opacity: .45; cursor: not-allowed }
+.note { min-height: 1.5em }
+.note.bad { color: var(--sung) }
+
+/* Setup */
+#setup { max-width: 1120px; margin: auto; padding: clamp(28px, 7vh, 84px) 28px; display: grid; gap: 36px }
+#setup h1 { font-size: clamp(44px, 8vw, 100px); line-height: .94; letter-spacing: -.035em; text-wrap: balance }
+#setup h1 em { font-style: normal; color: var(--sung) }
+#setup form { display: grid; grid-template-columns: 1fr 1fr; gap: 24px }
+#drop {
+  display: grid; place-content: center; text-align: center; gap: 6px; min-height: 260px; padding: 24px;
+  border: 3px dashed var(--line); border-radius: 14px; cursor: pointer; transition: background .15s, border-color .15s;
+}
+#drop:hover, #drop.over, #drop:focus-within { background: var(--deep); border-color: var(--sung) }
+#drop strong { font-size: 24px; overflow-wrap: anywhere }
+#drop input { position: absolute; opacity: 0; pointer-events: none }
+textarea {
+  width: 100%; min-height: 260px; padding: 18px 20px; resize: vertical;
+  border: 0; border-radius: 14px; background: var(--white); color: var(--ink); font-size: 19px;
+}
+#setup .go { grid-column: 1 / -1; display: flex; align-items: center; gap: 20px; flex-wrap: wrap }
+
+/* Booth */
+#booth { height: 100dvh; min-height: 560px; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: 18px; padding: 18px 28px 22px }
+header, footer { display: flex; align-items: center; gap: 14px; flex-wrap: wrap }
+header h2 { font-size: 20px; margin-right: auto }
+#stage { position: relative; display: grid; place-items: center; min-height: 0 }
+video { max-width: 100%; max-height: 100%; min-height: 0; border-radius: 10px; background: var(--ink) }
+#count {
+  position: absolute; inset: 0; display: grid; place-content: center; font-weight: 700;
+  font-size: min(40vh, 340px); line-height: 1; color: var(--sung); -webkit-text-stroke: 10px var(--ink); paint-order: stroke fill;
+}
+#lyrics { position: relative; min-height: 190px; padding-top: 34px; text-align: center }
+.line { display: none; max-width: 26em; margin: auto; font-weight: 700; text-wrap: balance }
+.line.now { display: block; font-size: clamp(30px, 4.3vw, 58px); line-height: 1.22; letter-spacing: -.015em }
+.line.next { display: block; font-size: 21px; opacity: .6; margin-top: 12px }
+.word { display: inline-block; position: relative; white-space: pre }
+.now .word { -webkit-text-stroke: 7px var(--ink); paint-order: stroke fill }
+.now .word::after {
+  content: attr(data-t); position: absolute; inset: 0; color: var(--sung);
+  clip-path: inset(-10% calc(100% - var(--p, 0) * 100%) -10% -5%);
+  -webkit-text-stroke: 7px var(--ink); paint-order: stroke fill;
+}
+#ball {
+  position: absolute; left: 0; top: 0; width: 22px; height: 22px; margin: -11px; border-radius: 50%;
+  background: var(--sung); border: 4px solid var(--ink); box-sizing: content-box; pointer-events: none;
+}
+footer { justify-content: center; min-height: 68px }
+#rec { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 0 30px; font-size: 20px }
+#rec i { width: 18px; height: 18px; border-radius: 50%; background: var(--rec) }
+[data-mode=rec] #rec, [data-mode=count] #rec { background: var(--rec); color: var(--white) }
+[data-mode=rec] #rec i, [data-mode=count] #rec i { border-radius: 3px; background: var(--white) }
+#meter { width: 120px; height: 12px; border-radius: 6px; overflow: hidden; background: var(--ink) }
+#meter b { display: block; height: 100%; background: var(--sung); transform: scaleX(0); transform-origin: left }
+#takes { display: flex; gap: 8px; flex-wrap: wrap }
+#takes .btn[aria-pressed=true] { box-shadow: inset 0 0 0 3px var(--sung) }
+[data-mode=rec] .quiet, [data-mode=count] .quiet { visibility: hidden }
+dialog { margin: auto; width: min(680px, calc(100% - 32px)); padding: 26px; border: 0; border-radius: 16px; background: var(--deep); color: var(--white) }
+dialog::backdrop { background: rgb(7 6 61 / .7) }
+dialog form { display: grid; gap: 16px }
+dialog .row { display: flex; gap: 12px; justify-content: flex-end }
+#done video { width: 100%; max-height: 56vh }
+a.btn { display: inline-grid; place-items: center; text-decoration: none; color: inherit }
+a.btn.main { color: var(--ink) }
+@media (max-width: 760px) { #setup form { grid-template-columns: 1fr } #drop, textarea { min-height: 170px } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important } }
+</style>
+</head>
+<body>
+
+<main id="setup">
+  <h1>Your demo, in <em>your</em> voice.</h1>
+  <form id="new">
+    <label id="drop">
+      <input type="file" name="video" accept=".mp4,.mov,.m4v,.webm">
+      <strong id="filename">Drop your video here</strong>
+      <span>or click to choose an mp4, mov or webm</span>
+    </label>
+    <textarea name="script" aria-label="Script" required placeholder="Paste your script, one sentence per line.
+
+Start a line with a time to pin it:
+0:12 Now watch what happens."></textarea>
+    <div class="go">
+      <button class="btn main">Open the booth</button>
+      <a class="btn" href="/make">No video yet? Make one</a>
+      <p class="note" id="setupNote" role="status"></p>
+    </div>
+  </form>
+</main>
+
+<main id="booth" data-mode="idle" hidden>
+  <header class="quiet">
+    <h2>Voice booth</h2>
+    <button class="btn" id="edit">Edit script</button>
+    <button class="btn" id="fresh">New video</button>
+  </header>
+  <div id="stage">
+    <video id="video" playsinline preload="auto"></video>
+    <div id="count" hidden aria-live="assertive"></div>
+  </div>
+  <div id="lyrics"><div id="ball" aria-hidden="true"></div></div>
+  <footer>
+    <button class="btn quiet" id="rehearse">Rehearse</button>
+    <button class="btn main" id="rec"><i></i><span>Record</span></button>
+    <div id="meter" aria-hidden="true" hidden><b></b></div>
+    <div id="takes" class="quiet"></div>
+    <button class="btn main quiet" id="export" hidden>Make the video</button>
+    <p class="note" id="note" role="status" style="flex-basis:100%;text-align:center"></p>
+  </footer>
+</main>
+
+<dialog id="editor"><form method="dialog">
+  <h2>Edit script</h2>
+  <textarea id="script" aria-label="Script"></textarea>
+  <p class="note bad" id="editNote" role="alert"></p>
+  <div class="row"><button class="btn" value="cancel" formnovalidate>Cancel</button>
+  <button class="btn main" id="saveScript" type="button">Save</button></div>
+</form></dialog>
+
+<dialog id="done"><form method="dialog">
+  <h2>That's your demo.</h2>
+  <video id="final" controls playsinline></video>
+  <div class="row"><button class="btn">Back to the booth</button>
+  <a class="btn" id="srt" download="captions.srt">Captions</a>
+  <a class="btn main" id="mp4" download="demo.mp4">Download video</a></div>
+</form></dialog>
+
+<script type="module">
+const $ = id => document.getElementById(id)
+const video = $('video'), booth = $('booth'), lyrics = $('lyrics'), ball = $('ball'), voice = new Audio()
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+let project, spans = [], lineEls = [], shownLine = -1, spots = [], chosen = 0, session = null
+
+async function api(path, options) {
+  const reply = await fetch(path, options).catch(() => { throw Error("The booth isn't running. Start it again, then retry.") })
+  if (!reply.ok) throw Error(await reply.text())
+  return reply.json()
+}
+const say = (el, text = '', bad = false) => { el.textContent = text; el.classList.toggle('bad', bad) }
+const mode = value => { booth.dataset.mode = value; $('rec').lastElementChild.textContent = value === 'rec' || value === 'count' ? 'Stop' : 'Record' }
+
+/* Setup */
+const form = $('new'), file = form.elements.video
+const named = () => { $('filename').textContent = file.files[0]?.name ?? 'Drop your video here' }
+file.onchange = named
+for (const type of ['dragover', 'dragleave', 'drop']) $('drop').addEventListener(type, event => {
+  event.preventDefault()
+  $('drop').classList.toggle('over', type === 'dragover')
+  if (type === 'drop' && event.dataTransfer.files.length) { file.files = event.dataTransfer.files; named() }
+})
+form.onsubmit = async event => {
+  event.preventDefault()
+  if (!file.files.length) return say($('setupNote'), 'Add a video first.', true)
+  const button = form.querySelector('button')
+  button.disabled = true
+  say($('setupNote'), 'Loading your video…')
+  try {
+    const { id } = await api('/api/projects', { method: 'POST', body: new FormData(form) })
+    location.hash = id
+  } catch (error) { say($('setupNote'), error.message, true) }
+  button.disabled = false
+}
+
+/* Booth */
+async function open() {
+  const id = location.hash.slice(1)
+  halt()
+  $('setup').hidden = !!id
+  booth.hidden = !id
+  if (!id) return video.removeAttribute('src')
+  try { show(await api(`/api/projects/${id}`)) }
+  catch (error) { location.hash = ''; say($('setupNote'), error.message, true); return }
+  video.src = `/media/${project.id}/${project.video}`
+  chosen = project.takes.length
+  listTakes()
+}
+function show(next) {
+  project = next
+  lineEls.forEach(el => el.remove())
+  lineEls = project.lines.map(() => Object.assign(document.createElement('p'), { className: 'line' }))
+  spans = project.words.map(word => {
+    const span = Object.assign(document.createElement('span'), { className: 'word', textContent: word.text })
+    span.dataset.t = word.text
+    lineEls[word.line].append(span, ' ')
+    return span
+  })
+  lyrics.append(...lineEls)
+  shownLine = -1
+  draw(video.currentTime)
+  const rushed = project.lines.findIndex(line => line.too_fast)
+  say($('note'), rushed < 0 ? 'Headphones on, then hit Record. Space starts and stops.'
+    : `Line ${rushed + 1} has too many words for its time. Cut a few, or the voice will sound rushed.`, rushed >= 0)
+}
+const clamp = n => Math.max(0, Math.min(1, n))
+function draw(t) {
+  if (!project) return
+  const { words, lines } = project
+  let current = 0
+  while (current + 1 < lines.length && t >= Math.max(lines[current].end, lines[current + 1].start - .7)) current++
+  if (current !== shownLine) {
+    shownLine = current
+    lineEls.forEach((el, i) => { el.className = 'line' + (i === current ? ' now' : i === current + 1 ? ' next' : '') })
+    measure()
+  }
+  let at = -1
+  words.forEach((word, i) => {
+    if (word.line !== current) return
+    spans[i].style.setProperty('--p', clamp((t - word.start) / (word.end - word.start)))
+    if (at < 0 || t >= word.start) at = i
+  })
+  const from = spots[at], word = words[at], after = words[at + 1]
+  if (!from) return
+  const to = after?.line === current ? spots[at + 1] : from
+  const p = t < word.start ? 0 : clamp((t - word.start) / ((after?.line === current ? after.start : word.end) - word.start))
+  const hop = calm ? 0 : Math.sin(Math.PI * p) * 24
+  ball.style.transform = `translate(${from.x + (to.x - from.x) * p}px, ${from.y + (to.y - from.y) * p - hop}px)`
+}
+function measure() {
+  const box = lyrics.getBoundingClientRect()
+  spots = spans.map(span => {
+    if (!span.parentElement.classList.contains('now')) return null
+    const r = span.getBoundingClientRect()
+    return { x: r.left - box.left + r.width / 2, y: r.top - box.top - 8 }
+  })
+}
+addEventListener('resize', () => { measure(); draw(video.currentTime) })
+document.fonts.ready.then(() => { measure(); draw(video.currentTime) })
+;(function tick() {
+  if (!booth.hidden) {
+    draw(video.currentTime)
+    if (booth.dataset.mode === 'play' && chosen && !voice.paused) {
+      const want = video.currentTime + project.takes[chosen - 1].offset
+      if (Math.abs(voice.currentTime - want) > .15) voice.currentTime = want
+    }
+  }
+  requestAnimationFrame(tick)
+})()
+
+function halt() {
+  video.pause(); voice.pause()
+  if (session) { session.cancelled = true; session.stop?.() }
+  mode('idle')
+}
+async function rewind() {
+  video.pause()
+  if (video.readyState < 2) await new Promise((ok, no) => {
+    video.addEventListener('canplay', ok, { once: true })
+    video.addEventListener('error', () => no(Error("This browser can't play that video. Try an mp4.")), { once: true })
+  })
+  if (video.currentTime) { const ready = new Promise(ok => video.addEventListener('seeked', ok, { once: true })); video.currentTime = 0; await ready }
+}
+
+/* Recording */
+async function record() {
+  const mine = session = { cancelled: false }
+  let stream, context
+  try {
+    voice.pause()
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } })
+    if (mine.cancelled) return
+    context = new AudioContext()
+    const ear = context.createAnalyser(), samples = new Float32Array(ear.fftSize)
+    context.createMediaStreamSource(stream).connect(ear)
+    let loudest = 0
+    $('meter').hidden = false
+    const listen = setInterval(() => {
+      ear.getFloatTimeDomainData(samples)
+      const peak = samples.reduce((top, s) => Math.max(top, Math.abs(s)), 0)
+      loudest = Math.max(loudest, peak)
+      $('meter').firstElementChild.style.transform = `scaleX(${clamp(peak * 1.8)})`
+    }, 60)
+    mine.clean = () => clearInterval(listen)
+    mode('count')
+    say($('note'))
+    await rewind()
+    video.muted = true
+    $('count').hidden = false
+    for (const n of [3, 2, 1]) {
+      $('count').textContent = n
+      await new Promise(ok => setTimeout(ok, 800))
+      if (mine.cancelled) return
+    }
+    $('count').hidden = true
+    loudest = 0
+    const kind = ['audio/webm;codecs=opus', 'audio/mp4'].find(type => MediaRecorder.isTypeSupported(type))
+    const recorder = new MediaRecorder(stream, kind ? { mimeType: kind } : {}), parts = []
+    recorder.ondataavailable = event => parts.push(event.data)
+    const finished = new Promise(ok => recorder.onstop = ok)
+    const started = new Promise(ok => recorder.onstart = () => ok(performance.now()))
+    const stop = mine.stop = () => { if (recorder.state !== 'inactive') recorder.stop(); video.pause() }
+    recorder.start()
+    const micAt = await started
+    if (mine.cancelled) return
+    mode('rec')
+    video.addEventListener('ended', stop, { once: true })
+    const firstFrame = new Promise(ok => video.requestVideoFrameCallback
+      ? video.requestVideoFrameCallback((now, frame) => ok(now - frame.mediaTime * 1000))
+      : video.addEventListener('playing', () => ok(performance.now() - video.currentTime * 1000), { once: true }))
+    await video.play()
+    const offset = Math.max(0, (await Promise.race([firstFrame, finished.then(() => micAt)]) - micAt) / 1000)
+    await finished
+    video.removeEventListener('ended', stop)
+    if (mine.cancelled) return
+    mode('idle')
+    if (loudest < .02) return say($('note'), "We couldn't hear you. Check your mic, then record again.", true)
+    const sound = new Blob(parts, { type: recorder.mimeType.split(';')[0] })
+    project.takes.push(await api(`/api/projects/${project.id}/takes?offset=${offset.toFixed(3)}`, { method: 'POST', body: sound }))
+    chosen = project.takes.length
+    listTakes()
+    say($('note'), `Take ${chosen} saved. Play it back, or go again.`)
+  } catch (error) {
+    say($('note'), error.name === 'NotAllowedError' ? 'Allow the microphone in your browser, then hit Record.'
+      : error.name === 'NotFoundError' ? 'No microphone found. Plug one in, then hit Record.' : error.message, true)
+  } finally {
+    mine.clean?.()
+    stream?.getTracks().forEach(track => track.stop())
+    context?.close()
+    if (session === mine) { session = null; mode('idle'); $('count').hidden = $('meter').hidden = true }
+  }
+}
+function toggle() {
+  if (!session) return record()
+  if (booth.dataset.mode === 'rec') return session.stop()
+  halt()
+}
+
+/* Playback */
+async function play(withVoice) {
+  if (booth.dataset.mode === 'play') return halt()
+  try {
+    await rewind()
+    mode('play')
+    video.muted = true
+    if (withVoice) {
+      const take = project.takes[chosen - 1]
+      voice.src = `/media/${project.id}/${take.file}`
+      voice.currentTime = take.offset
+      await Promise.all([video.play(), voice.play()])
+    } else await video.play()
+  } catch (error) { if (error.name !== 'AbortError') say($('note'), error.message, true) }
+}
+video.addEventListener('ended', () => { if (booth.dataset.mode === 'play') halt() })
+function listTakes() {
+  $('takes').replaceChildren(...project.takes.map((_, i) => {
+    const button = Object.assign(document.createElement('button'), { className: 'btn', textContent: `Take ${i + 1}` })
+    button.setAttribute('aria-pressed', i + 1 === chosen)
+    button.onclick = () => { if (chosen !== i + 1) halt(); chosen = i + 1; listTakes(); play(true) }
+    return button
+  }))
+  $('export').hidden = !project.takes.length
+}
+
+$('rec').onclick = toggle
+$('rehearse').onclick = () => { chosen && voice.pause(); play(false) }
+$('fresh').onclick = () => { location.hash = '' }
+$('edit').onclick = () => { halt(); $('script').value = project.script; say($('editNote')); $('editor').showModal() }
+$('saveScript').onclick = async () => {
+  try {
+    show(await api(`/api/projects/${project.id}/script`, { method: 'PUT', body: JSON.stringify({ script: $('script').value }) }))
+    $('editor').close()
+  } catch (error) { say($('editNote'), error.message, true) }
+}
+$('export').onclick = async () => {
+  halt()
+  $('export').disabled = true
+  say($('note'), 'Putting your voice on the video…')
+  try {
+    const made = await api(`/api/projects/${project.id}/export`, { method: 'POST', body: JSON.stringify({ take: chosen }) })
+    $('final').src = `${made.video}?${Date.now()}`
+    $('mp4').href = made.video
+    $('srt').href = made.captions
+    $('done').showModal()
+    say($('note'))
+  } catch (error) { say($('note'), error.message, true) }
+  $('export').disabled = false
+}
+$('done').onclose = () => $('final').pause()
+addEventListener('keydown', event => {
+  if (event.code !== 'Space' || booth.hidden || document.querySelector('dialog[open]') || event.repeat) return
+  if (event.target.closest('textarea, button:not(#rec), a')) return
+  event.preventDefault()
+  toggle()
+})
+// Space on the focused Record button would also click it on key up.
+$('rec').addEventListener('keyup', event => { if (event.code === 'Space') event.preventDefault() })
+addEventListener('hashchange', open)
+open()
+</script>
+</body>
+</html>

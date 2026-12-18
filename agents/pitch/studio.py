@@ -1,0 +1,375 @@
+"""Pitch Crew's local pages: make a demo video by chatting, then narrate it in the voice booth.
+
+Run: uv run python -m agents.pitch.studio
+"""
+
+import asyncio
+import json
+import re
+import secrets
+from pathlib import Path
+
+from aiohttp import ClientError, web
+from dotenv import load_dotenv
+
+from agents.pitch import maker
+from agents.pitch.media import MediaError, mix, video_seconds
+from agents.pitch.timing import as_json, time_script, to_srt
+from agents.scoring import AskModel, ScoringError, ask_asi_one
+
+PAGE = Path(__file__).with_name("studio.html")
+MAKER_PAGE = Path(__file__).with_name("maker.html")
+DEFAULT_ROOT = Path("out/pitch")
+PORT = 8010
+MAX_UPLOAD = 1024**3
+VIDEO_TYPES = {".mp4", ".mov", ".webm", ".m4v"}
+AUDIO_TYPES = {"audio/webm": "webm", "audio/mp4": "m4a", "audio/ogg": "ogg", "audio/wav": "wav"}
+MAX_MESSAGE = 4000
+ROOT = web.AppKey("root", Path)
+ASK = web.AppKey("ask", object)
+RUNWARE = web.AppKey("runware", maker.Runware)
+BUSY = web.AppKey("busy", set)
+
+
+def folder(request: web.Request) -> Path:
+    project = request.match_info["id"]
+    path = request.app[ROOT] / project
+    if not re.fullmatch(r"[0-9a-f]{12}", project) or not (path / "project.json").is_file():
+        raise web.HTTPNotFound(text="That project doesn't exist.")
+    return path
+
+
+def load(path: Path) -> dict:
+    return json.loads((path / "project.json").read_text())
+
+
+def save(path: Path, project: dict) -> None:
+    (path / "project.json").write_text(json.dumps(project, indent=2))
+
+
+async def page(_: web.Request) -> web.FileResponse:
+    return web.FileResponse(PAGE, headers={"Cache-Control": "no-store"})
+
+
+async def create(request: web.Request) -> web.Response:
+    """Multipart form, script first or last: `script` and `video`."""
+    path = request.app[ROOT] / secrets.token_hex(6)
+    path.mkdir(parents=True)
+    script, video = "", None
+    async for part in await request.multipart():
+        if part.name == "script":
+            script = await part.text()
+        elif part.name == "video":
+            suffix = Path(part.filename or "").suffix.lower()
+            if suffix not in VIDEO_TYPES:
+                raise web.HTTPBadRequest(text="Use an mp4, mov or webm video.")
+            video = path / f"source{suffix}"
+            with video.open("wb") as file:
+                while chunk := await part.read_chunk(1024 * 256):
+                    file.write(chunk)
+    if video is None:
+        raise web.HTTPBadRequest(text="Add a video first.")
+    seconds = await video_seconds(video)
+    time_script(script, seconds)  # refuse a script we can't time before saving anything
+    save(path, {"video": video.name, "seconds": seconds, "script": script, "takes": []})
+    return web.json_response({"id": path.name}, status=201)
+
+
+async def show(request: web.Request) -> web.Response:
+    path = folder(request)
+    project = load(path)
+    timed = as_json(*time_script(project["script"], project["seconds"]))
+    return web.json_response({"id": path.name, **project, **timed})
+
+
+async def set_script(request: web.Request) -> web.Response:
+    path = folder(request)
+    project = load(path)
+    script = str((await request.json())["script"])
+    time_script(script, project["seconds"])
+    project["script"] = script
+    save(path, project)
+    return await show(request)
+
+
+async def add_take(request: web.Request) -> web.Response:
+    """The raw recording is the body. `offset` is how long the mic ran before the video moved."""
+    path = folder(request)
+    kind = AUDIO_TYPES.get(request.content_type)
+    if kind is None:
+        raise web.HTTPBadRequest(text="That recording format isn't supported.")
+    try:
+        offset = float(request.query.get("offset", "0"))
+    except ValueError:
+        offset = -1
+    if not 0 <= offset < 30:
+        raise web.HTTPBadRequest(text="The recording offset is wrong.")
+    audio = await request.read()
+    if not audio:
+        raise web.HTTPBadRequest(text="The recording is empty.")
+    project = load(path)
+    take = {"file": f"take-{len(project['takes']) + 1}.{kind}", "offset": offset}
+    (path / take["file"]).write_bytes(audio)
+    project["takes"].append(take)
+    save(path, project)
+    return web.json_response(take, status=201)
+
+
+async def export(request: web.Request) -> web.Response:
+    path = folder(request)
+    project = load(path)
+    number = (await request.json()).get("take")
+    if not isinstance(number, int) or not 1 <= number <= len(project["takes"]):
+        raise web.HTTPBadRequest(text="Record a take first.")
+    take = project["takes"][number - 1]
+    _, words = time_script(project["script"], project["seconds"])
+    srt = path / "captions.srt"
+    srt.write_text(to_srt(words))
+    await mix(
+        path / project["video"], path / take["file"], take["offset"], project["seconds"],
+        srt, path / "final.mp4",
+    )  # fmt: skip
+    media = f"/media/{path.name}"
+    return web.json_response({"video": f"{media}/final.mp4", "captions": f"{media}/captions.srt"})
+
+
+async def media(request: web.Request) -> web.FileResponse:
+    path = folder(request)
+    name = request.match_info["name"]
+    project = load(path)
+    allowed = {
+        project["video"],
+        "final.mp4",
+        "captions.srt",
+        *(t["file"] for t in project["takes"]),
+    }
+    if name not in allowed or not (path / name).is_file():
+        raise web.HTTPNotFound(text="That file doesn't exist.")
+    return web.FileResponse(path / name, headers={"Cache-Control": "no-store"})
+
+
+def save_draft(chat: list[dict], scenes: list[dict], root: Path = DEFAULT_ROOT) -> str:
+    """Save scenes written elsewhere, such as in ASI:One. Returns the page to finish them on.
+
+    Nothing is drawn or paid for until someone opens the page and asks for it.
+    """
+    path = root / "drafts" / secrets.token_hex(6)
+    path.mkdir(parents=True)
+    draft = {"chat": chat, "scenes": scenes, "spent": 0.0, "film": None}
+    (path / "draft.json").write_text(json.dumps(draft, indent=2))
+    return f"http://127.0.0.1:{PORT}/make#{path.name}"
+
+
+async def maker_page(_: web.Request) -> web.FileResponse:
+    return web.FileResponse(MAKER_PAGE, headers={"Cache-Control": "no-store"})
+
+
+class Draft:
+    """One video being worked on. Only one change runs at a time, so a double click can't pay twice."""
+
+    def __init__(self, request: web.Request, new: bool = False):
+        name = secrets.token_hex(6) if new else request.match_info["id"]
+        self.path = request.app[ROOT] / "drafts" / name
+        self._busy = request.app[BUSY]
+        if new:
+            self.path.mkdir(parents=True)
+            self.data = {"chat": [], "scenes": [], "spent": 0.0, "film": None}
+        elif re.fullmatch(r"[0-9a-f]{12}", name) and (self.path / "draft.json").is_file():
+            self.data = json.loads((self.path / "draft.json").read_text())
+        else:
+            raise web.HTTPNotFound(text="That draft doesn't exist.")
+
+    def __enter__(self):
+        if self.path.name in self._busy:
+            raise web.HTTPConflict(text="Still working on your last change.")
+        self._busy.add(self.path.name)
+        return self
+
+    def __exit__(self, *_):
+        self._busy.discard(self.path.name)
+
+    def save(self) -> None:
+        (self.path / "draft.json").write_text(json.dumps(self.data, indent=2))
+
+    def reply(self) -> web.Response:
+        base = f"/drafts/{self.path.name}"
+        scenes = []
+        for scene in self.data["scenes"]:
+            ready = ("own" in scene or "still" in scene) and (
+                self.path / maker.clip_name(scene)
+            ).is_file()
+            scenes.append({
+                "say": scene["say"], "picture": scene["picture"], "seconds": scene["seconds"],
+                "own": "own" in scene,
+                "still": f"{base}/{scene['still']}" if "still" in scene else None,
+                "clip": f"{base}/{maker.clip_name(scene)}" if ready else None,
+            })  # fmt: skip
+        return web.json_response({
+            "id": self.path.name, "chat": self.data["chat"], "scenes": scenes,
+            "spent": round(self.data["spent"], 4), "film": self.data["film"],
+            "price": maker.price(self.path, self.data["scenes"]),
+        })  # fmt: skip
+
+    async def draw(self, runware: maker.Runware) -> None:
+        """A still for every scene that has none. Finished ones are kept if another fails."""
+
+        async def one(scene: dict) -> None:
+            name = f"still-{secrets.token_hex(6)}.jpg"
+            cost = await runware.still(scene["picture"], self.path / name)
+            self.data["spent"] += cost  # on its own line: other scenes add theirs while we wait
+            scene["still"] = name
+
+        await self._all(one(s) for s in self.data["scenes"] if "still" not in s and "own" not in s)
+
+    async def film(self, runware: maker.Runware) -> None:
+        async def one(scene: dict) -> None:
+            cost = await runware.film(
+                scene["picture"],
+                self.path / scene["still"],
+                scene["seconds"],
+                self.path / maker.clip_name(scene),
+            )
+            self.data["spent"] += cost
+
+        waiting = {maker.clip_name(s): s for s in self.data["scenes"]}
+        await self._all(one(s) for name, s in waiting.items() if not (self.path / name).is_file())
+
+    async def _all(self, jobs) -> None:
+        results = await asyncio.gather(*jobs, return_exceptions=True)
+        self.save()
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+
+
+async def tell(request: web.Request) -> web.Response:
+    """Start a draft, or change one: the customer says what they want in plain words."""
+    text = str((await request.json()).get("text", "")).strip()
+    if not 0 < len(text) <= MAX_MESSAGE:
+        raise web.HTTPBadRequest(text=f"Write something, up to {MAX_MESSAGE} characters.")
+    with Draft(request, new="id" not in request.match_info) as draft:
+        chat = [*draft.data["chat"], {"from": "customer", "text": text}]
+        scenes, note = await maker.write_scenes(chat, draft.data["scenes"], request.app[ASK])
+        draft.data.update(chat=[*chat, {"from": "crew", "text": note}], scenes=scenes, film=None)
+        draft.save()
+        try:
+            await draft.draw(request.app[RUNWARE])
+        except (MediaError, ClientError, TimeoutError) as error:
+            # The scenes are saved. Filming draws whatever is missing.
+            draft.data["chat"].append({"from": "crew", "text": f"A picture is missing. {error}"})
+            draft.save()
+        return draft.reply()
+
+
+async def show_draft(request: web.Request) -> web.Response:
+    return Draft(request).reply()
+
+
+async def own_clip(request: web.Request) -> web.Response:
+    """Put the customer's own recording in a scene (the body is the file), or take it out again."""
+    with Draft(request) as draft:
+        number = int(request.match_info["n"])
+        if not 1 <= number <= len(draft.data["scenes"]):
+            raise web.HTTPNotFound(text="That scene doesn't exist.")
+        scene = draft.data["scenes"][number - 1]
+        if request.method == "DELETE":
+            scene.pop("own", None)
+        else:
+            suffix = Path(request.query.get("name", "")).suffix.lower()
+            if suffix not in VIDEO_TYPES:
+                raise web.HTTPBadRequest(text="Use an mp4, mov or webm video.")
+            clip = draft.path / f"own-{secrets.token_hex(6)}{suffix}"
+            with clip.open("wb") as file:
+                async for chunk in request.content.iter_chunked(1024 * 256):
+                    file.write(chunk)
+            try:
+                await video_seconds(clip)
+            except MediaError:
+                clip.unlink()
+                raise
+            scene["own"] = clip.name
+        draft.data["film"] = None
+        draft.save()
+        return draft.reply()
+
+
+async def film(request: web.Request) -> web.Response:
+    """Film what isn't filmed yet, join it, and open it in the voice booth as a new project."""
+    with Draft(request) as draft:
+        scenes = draft.data["scenes"]
+        if not scenes:
+            raise web.HTTPBadRequest(text="Describe your video first.")
+        await draft.draw(request.app[RUNWARE])
+        await draft.film(request.app[RUNWARE])
+        path = request.app[ROOT] / secrets.token_hex(6)
+        path.mkdir()
+        seconds = await maker.cut(draft.path, scenes, path / "source.mp4")
+        script = maker.script_for(scenes)
+        save(path, {"video": "source.mp4", "seconds": seconds, "script": script, "takes": []})
+        draft.data["film"] = path.name
+        draft.save()
+        return draft.reply()
+
+
+async def draw(request: web.Request) -> web.Response:
+    with Draft(request) as draft:
+        await draft.draw(request.app[RUNWARE])
+        return draft.reply()
+
+
+async def draft_file(request: web.Request) -> web.FileResponse:
+    name = request.match_info["name"]
+    path = Draft(request).path / name
+    if not re.fullmatch(r"(still|clip|own)-[0-9a-f]{12}\.\w+", name) or not path.is_file():
+        raise web.HTTPNotFound(text="That file doesn't exist.")
+    return web.FileResponse(path)
+
+
+@web.middleware
+async def plain_errors(request: web.Request, handler):
+    # Another website open in the same browser must not be able to spend the user's credits.
+    origin = request.headers.get("Origin")
+    if origin and origin.split("://")[-1] != request.host:
+        return web.Response(status=403, text="Open this page directly to use it.")
+    try:
+        return await handler(request)
+    except (MediaError, ScoringError, ValueError) as error:
+        return web.Response(status=400, text=str(error))
+    except (ClientError, TimeoutError):
+        return web.Response(status=502, text="Lost the connection to Runware. Try again.")
+
+
+def make_app(
+    root: Path = DEFAULT_ROOT,
+    ask: AskModel = ask_asi_one,
+    runware: maker.Runware | None = None,
+) -> web.Application:
+    app = web.Application(client_max_size=MAX_UPLOAD, middlewares=[plain_errors])
+    app[ROOT] = root
+    app[ASK] = ask
+    app[RUNWARE] = runware or maker.Runware()
+    app[BUSY] = set()
+    app.add_routes([
+        web.get("/", page),
+        web.post("/api/projects", create),
+        web.get("/api/projects/{id}", show),
+        web.put("/api/projects/{id}/script", set_script),
+        web.post("/api/projects/{id}/takes", add_take),
+        web.post("/api/projects/{id}/export", export),
+        web.get("/media/{id}/{name}", media),
+        web.get("/make", maker_page),
+        web.post("/api/drafts", tell),
+        web.get("/api/drafts/{id}", show_draft),
+        web.post("/api/drafts/{id}/chat", tell),
+        web.put(r"/api/drafts/{id}/scenes/{n:\d+}/clip", own_clip),
+        web.delete(r"/api/drafts/{id}/scenes/{n:\d+}/clip", own_clip),
+        web.post("/api/drafts/{id}/draw", draw),
+        web.post("/api/drafts/{id}/film", film),
+        web.get("/drafts/{id}/{name}", draft_file),
+    ])  # fmt: skip
+    return app
+
+
+if __name__ == "__main__":
+    load_dotenv()
+    web.run_app(make_app(), host="127.0.0.1", port=PORT)

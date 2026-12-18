@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pitch Crew</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;700&display=swap">
+<style>
+:root { --blue: #1f1ad6; --deep: #130f9c; --ink: #07063d; --white: #fffef5; --sung: #ffe500; --line: rgb(255 254 245 / .28) }
+* { box-sizing: border-box; margin: 0 }
+[hidden] { display: none !important }
+body { min-height: 100dvh; background: var(--blue); color: var(--white); font: 500 17px/1.45 "Familjen Grotesk", "Avenir Next", "Segoe UI", sans-serif }
+button, textarea { font: inherit; color: inherit }
+:focus-visible { outline: 3px solid var(--sung); outline-offset: 3px }
+.btn { max-width: 100%; min-height: 48px; padding: 0 22px; border: 0; border-radius: 8px; font-weight: 700; background: var(--deep); cursor: pointer; transition: background .15s }
+.btn:hover { background: var(--ink) }
+.btn.main { background: var(--sung); color: var(--ink) }
+.btn.main:hover { background: var(--white) }
+.btn:disabled { opacity: .45; cursor: not-allowed }
+a.btn { display: inline-grid; place-items: center; text-decoration: none; color: inherit }
+a.btn.main { color: var(--ink) }
+main { grid-template-columns: minmax(0, 1fr); max-width: 1240px; margin: auto; padding: clamp(24px, 6vh, 64px) 28px 40px; display: grid; gap: 28px }
+h1 { font-size: clamp(42px, 7.4vw, 92px); line-height: .95; letter-spacing: -.035em; text-wrap: balance }
+h1 em { font-style: normal; color: var(--sung) }
+video { max-width: 100% }
+.working h1 { font-size: 24px; letter-spacing: 0 }
+textarea { width: 100%; min-height: 150px; padding: 16px 18px; resize: vertical; border: 0; border-radius: 14px; background: var(--white); color: var(--ink); font-size: 19px }
+.working textarea { min-height: 84px }
+form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px }
+.row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap }
+#note { color: var(--sung); min-height: 1.5em }
+#scenes { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 20px }
+#scenes li { display: grid; gap: 10px; align-content: start }
+.frame { aspect-ratio: 1280 / 704; width: 100%; object-fit: cover; border-radius: 10px; background: var(--ink); display: block }
+.say { font-size: 20px; font-weight: 700; line-height: 1.3 }
+.swap { justify-self: start; padding: 10px 0; min-height: 44px; border: 0; background: none; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; font-size: 16px }
+.swap { position: relative }
+.swap input { position: absolute; left: 0; width: 1px; opacity: 0; pointer-events: none }
+.swap:focus-within { outline: 3px solid var(--sung) }
+#film { display: grid; gap: 16px; justify-items: start }
+#film video { width: 100%; max-height: 62vh; border-radius: 12px; background: var(--ink) }
+#said { font-size: 20px; max-width: 60ch }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">Tell us what you built. <em>Get a demo.</em></h1>
+  <section id="film" hidden>
+    <video id="video" controls playsinline></video>
+    <div class="row"><a class="btn main" id="booth">Add your voice and captions</a><a class="btn" id="download" download="demo.mp4">Download without sound</a></div>
+  </section>
+  <ol id="scenes"></ol>
+  <p id="said" role="status" hidden></p>
+  <form id="ask">
+    <textarea id="text" required maxlength="4000" aria-label="Your message" placeholder="What does it do, who is it for, and why should they care?"></textarea>
+    <div class="row">
+      <button class="btn main" id="send">Draw the scenes</button>
+      <button class="btn main" id="draw" type="button" hidden>Draw the pictures</button>
+      <button class="btn" id="shoot" type="button" hidden></button>
+      <button class="btn" id="fresh" type="button" hidden>Start over</button>
+      <a class="btn" id="have" href="/">I already have a video</a>
+    </div>
+    <p id="note" role="status"></p>
+  </form>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+let draft = null, busy = false
+const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el }
+
+async function api(path, options) {
+  const answer = await fetch(path, options)
+  if (!answer.ok) throw new Error(await answer.text() || 'Something went wrong. Try again.')
+  return answer.json()
+}
+const post = (path, body = {}) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+
+async function work(message, job) {
+  if (busy) return false
+  busy = true; $('note').textContent = message; lock()
+  let ok = true
+  try { draft = await job(); location.hash = draft.id; $('note').textContent = '' }
+  catch (error) {
+    ok = false
+    // Finished scenes are saved even when one fails, so show what we have.
+    if (draft) try { draft = await api('/api/drafts/' + draft.id) } catch {}
+    $('note').textContent = error.message
+  }
+  busy = false; show(); return ok
+}
+const lock = () => document.querySelectorAll('button, #scenes input').forEach(el => el.disabled = busy)
+
+function scene(s, index) {
+  const path = `/api/drafts/${draft.id}/scenes/${index + 1}/clip`
+  const frame = s.clip ? make('video', { className: 'frame', src: s.clip, muted: true, loop: true, playsInline: true, autoplay: !matchMedia('(prefers-reduced-motion: reduce)').matches })
+    : s.still ? make('img', { className: 'frame', src: s.still, alt: s.picture }) : make('div', { className: 'frame' })
+  let swap
+  if (s.own) {
+    swap = make('button', { className: 'swap', type: 'button', textContent: 'Use the drawn scene instead' })
+    swap.onclick = () => work('Switching back…', () => api(path, { method: 'DELETE' }))
+  } else {
+    const file = make('input', { type: 'file', accept: '.mp4,.mov,.m4v,.webm' })
+    file.onchange = () => file.files[0] && work('Adding your recording…', () => api(`${path}?name=${encodeURIComponent(file.files[0].name)}`, { method: 'PUT', body: file.files[0] }))
+    swap = make('label', { className: 'swap' }, 'Use my own recording', file)
+  }
+  return make('li', {}, frame, make('p', { className: 'say', textContent: s.say }), make('span', { textContent: `${s.seconds} seconds` }), swap)
+}
+
+function show() {
+  document.body.classList.toggle('working', !!draft)
+  if (draft) {
+    $('title').textContent = 'Pitch Crew'
+    $('scenes').replaceChildren(...draft.scenes.map(scene))
+    const last = draft.chat.at(-1)
+    $('said').hidden = !last; $('said').textContent = last?.text ?? ''
+    $('text').placeholder = 'What should change? "Make scene 2 funnier", "set it at night"'
+    $('send').textContent = 'Change it'
+    const blank = draft.scenes.some(s => !s.still && !s.own)
+    $('draw').hidden = !blank
+    $('shoot').hidden = blank || !!draft.film; $('fresh').hidden = false; $('have').hidden = true
+    $('shoot').textContent = draft.price ? `Film it (about $${draft.price.toFixed(2)})` : 'Put it together (free)'
+    $('film').hidden = !draft.film
+    if (draft.film) {
+      const src = `/media/${draft.film}/source.mp4`
+      if (!$('video').src.endsWith(src)) $('video').src = src
+      $('download').href = src; $('booth').href = '/#' + draft.film
+    }
+  }
+  lock()
+}
+
+$('ask').onsubmit = async event => {
+  event.preventDefault()
+  const text = $('text').value.trim()
+  if (text && await work(draft ? 'Making that change…' : 'Writing and drawing your scenes…',
+    () => post(draft ? `/api/drafts/${draft.id}/chat` : '/api/drafts', { text }))) $('text').value = ''
+}
+$('shoot').onclick = () => work('Filming. This takes about a minute…', () => post(`/api/drafts/${draft.id}/film`))
+$('draw').onclick = () => work('Drawing your scenes…', () => post(`/api/drafts/${draft.id}/draw`))
+$('fresh').onclick = () => { location.hash = ''; location.reload() }
+if (location.hash.length > 1) work('Opening your draft…', () => api('/api/drafts/' + location.hash.slice(1)))
+</script>
+</body>
+</html>
