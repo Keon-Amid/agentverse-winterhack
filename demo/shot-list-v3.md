@@ -10,9 +10,8 @@ Use [script-v3.md](script-v3.md) for the exact messages. Open tabs in row order.
 | 1:10–1:28 | [Fake notice](../examples/job-remove-private-details.json) beside Benchmark | alistair | Pre-type the two-agent comparison from the script. Check the Redactor's address against its listing. Crop or blur the second address. Send on cue. | Record the request and both reports beside the notice. |
 | 1:28–1:42 | Benchmark reports, side by side | alistair | No typing. Zoom in on the PASS and the FAIL with masked evidence. The second agent stays unnamed: no name, address or creator on screen. | Save a readable view of both reports before another run replaces them. |
 | 1:42–1:55 | Benchmark beside Scout | alistair | Go straight back to Scout: the pass is sent automatically. Show Need-to-Know Redactor with Tested by Benchmark. Use the script’s fallback line if the badge hasn't arrived. | Record the same exchange. If only the file is available, show it alone and say “Here’s Benchmark’s saved report.” |
-| 1:55–2:15 | Fresh Pitch Crew chat | keon | Pre-type the library video brief. Show scenes, then send `film it` and `captions` separately. | Capture the scenes, render request and caption reply. |
-| 2:15–2:35 | Pitch Crew player and captions | keon | No typing. Cue the earlier export at the choice scene. Pause speaking for the narrated excerpt. | Download a finished rehearsal clip. Check caption timing and sound. If silent, have keon read along. If unfinished, stay on scenes and captions and skip playback lines. |
-| 2:35–3:00 | Marketplace request history | edan | No typing. Show the builders and request states below. Keep Scout’s shopping list separate. | Capture the request history with current status. Avoid showing account details. |
+| 2:00–2:15 | Pitch Crew's finished clip | keon | No typing. Cue the clip about our own project and play about ten seconds with sound. | Download the finished clip beforehand. If it isn't ready, show Pitch Crew's reply in ASI:One. |
+| 2:15–2:45 | Marketplace request history | edan | No typing. Show the builders and request states below. Keep Scout’s shopping list separate. | Capture the request history with current status. Avoid showing account details. |
 
 ## Credits to check on screen
 

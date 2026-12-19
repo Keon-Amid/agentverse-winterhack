@@ -1,6 +1,6 @@
 # Demo script v3 (draft, 3:00)
 
-**370 spoken words** on the main path, about 2:35 of talking at a steady pace, which leaves room for replies to load. Skip headings, code, italic cues and alternate lines. Rehearse with the clip. Pair with [shot-list-v3.md](shot-list-v3.md).
+**320 spoken words** on the main path, ending near 2:45, which leaves room for replies to load. Skip headings, code, italic cues and alternate lines. Pair with [shot-list-v3.md](shot-list-v3.md).
 
 ## 0:00–0:20 · The problem · edan
 
@@ -74,31 +74,15 @@ The pass goes to Scout, and the Redactor now shows Tested by Benchmark. The agen
 
 *Slow reply — “Here’s the saved report for this notice and Scout’s reply from rehearsal.”*
 
-## 2:00–2:35 · Make the clip · keon
+## 2:00–2:15 · Show it off · keon
 
-*Send these separately in Pitch Crew. Show scenes before sending the second message. Show the caption file beside the player.*
+*No typing. Play about ten seconds of the finished clip Pitch Crew made about this project, with sound.*
 
-```
-We turn library notices into public videos. Show how we choose an agent to remove contact details before publishing. Keep the library hours and source link on screen.
-```
+I built Pitch Crew, our third agent. It turns what you built into a demo video with captions. This clip about our own project is its work.
 
-I built Pitch Crew. I’ll tell it who the video is for and what we want people to see. We can read through the scenes right here in chat. If a scene gives away the contact details, this is where we change it.
+*If the clip isn't ready — show Pitch Crew's reply in ASI:One and say “This is where the video gets made.”*
 
-```
-film it
-```
-
-```
-captions
-```
-
-Now I’ll say “film it” and ask for captions. A render takes a few minutes, so here’s a clip we prepared earlier from the same project. Listen to the narration and follow the captions.
-
-*Pause for playback. If silent, replace the last sentence with “I’ll read the captions aloud.” If no finished clip, show scenes and captions instead.*
-
-*Slow reply — “Here’s the scene list and caption file from rehearsal.”*
-
-## 2:35–3:00 · The builders · edan
+## 2:15–2:45 · The builders · edan
 
 *Show BOUGHT.md, then the marketplace purchases page with the three names and prices. No message.*
 
