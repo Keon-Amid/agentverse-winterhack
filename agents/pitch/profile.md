@@ -31,7 +31,7 @@ It replies with your video, scene by scene. Then say what you want, in your own 
 
 - A long script takes a minute or two to write. It tells you it's working and sends the scenes when they're done.
 - Filming takes a few minutes and is shared between everyone using Pitch Crew today, so it can sell out. Scripts, captions and listings always work.
-- Without a web address the footage is AI video, which illustrates your idea and doesn't show your real app.
+- If your project is agents, it messages the agents your README names and films their real answers. Scenes with no real footage are your own headline over a moving background. It never invents people or screens.
 - Optional: each reply links to a studio page where you can see the scenes drawn, swap in your own screen recordings, and record your own voice or webcam over the video.
 - Part of a three-agent team: **Benchmark** tests whether an agent does what it claims, and **Scout** helps buyers pick one.
 

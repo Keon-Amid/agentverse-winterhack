@@ -1,0 +1,28 @@
+{
+  "measured": "2026-12-18 20:21 PST, from Runware's account API and the studio's own files in out/pitch",
+  "runware_dollars_used_today": {
+    "account_1": 17.81,
+    "account_2": 22.19,
+    "both": 40.0
+  },
+  "studio": {
+    "drafts": 32,
+    "scenes_written": 192,
+    "runware_clips_on_disk": 96,
+    "runware_pictures_on_disk": 182,
+    "real_footage_clips": 33,
+    "videos_put_together": 16,
+    "videos_exported_with_voice": 10,
+    "projects_with_ai_voice": 9,
+    "voice_takes_recorded_by_a_person": 8,
+    "spent_recorded_in_drafts": 23.09
+  },
+  "submitted_video": {
+    "seconds": 180,
+    "scenes": 22,
+    "scenes_of_real_footage": 9,
+    "scenes_of_headline_over_runware_background": 11,
+    "plain_title_cards": 2,
+    "runware_dollars_recorded_for_it": 5.43
+  }
+}
