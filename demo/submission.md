@@ -85,7 +85,7 @@ Agentverse profiles:
 Shared ASI:One chats (in ASI:One: search icon, then **Share chat** under "Current chat"):
 
 - Scout (picks, the Redactor, test them, verified agents): https://asi1.ai/shared-chat/1345f710-601e-4503-8d04-755985ab201f
-- Benchmark: `<paste Alistair's shared chat link>`
+- Benchmark (compares the Redactor, which passes, with our own redactor broken on purpose, which fails): https://asi1.ai/shared-chat/df3b1721-e4be-471b-a9b1-e7a429cd15d9
 - Pitch Crew: `<paste Keon's shared chat link>`
 
 ## Built with
