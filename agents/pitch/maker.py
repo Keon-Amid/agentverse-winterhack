@@ -58,10 +58,19 @@ SAME_PEOPLE = (
 # What Runware films behind a headline. The words on top say what the scene is about, so the
 # picture only has to move well. Never people or robots: Keon called those unrelated slop.
 BACKDROP = (
-    "Abstract motion-design background for a software product video about {about}. Dark graphite "
-    "and deep blue, soft volumetric light, slow flowing lines and drifting particles, shallow depth "
-    "of field, smooth slow camera drift. No people, no faces, no hands, no robots, no characters, "
-    "no text, no letters, no logos, no screens, no user interface."
+    "Abstract motion-design background for a software product video. Dark graphite and deep blue, "
+    "soft volumetric light, {about}, shallow depth of field, smooth slow camera drift. Purely "
+    "abstract shapes and light. No people, no faces, no hands, no robots, no characters, no "
+    "text, no letters, no words, no numbers, no logos, no screens, no user interface."
+)
+# The headline itself is never given to Runware: twice it drew the words into the background as
+# gibberish. Each scene gets one of these instead, so the backgrounds differ.
+BACKDROP_MOVES = (
+    "slow flowing lines and drifting particles",
+    "wide soft waves of light rolling past",
+    "fine threads of light weaving slowly",
+    "a slow drift of glowing dust and long light streaks",
+    "smooth ribbons of light bending in the dark",
 )
 SHARED_WORDS = 40  # this many characters of the same description means the same character
 # A page of scenes takes ASI:One longer than a verdict, so Pitch Crew waits longer for it.

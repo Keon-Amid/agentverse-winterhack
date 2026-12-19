@@ -341,7 +341,7 @@ class Draft:
                 await self._cards(pages)
 
                 async def backdrop(n: int) -> None:
-                    key, about = made[n], scenes[n].get("title") or scenes[n]["say"]
+                    key, about = made[n], maker.BACKDROP_MOVES[n % len(maker.BACKDROP_MOVES)]
                     plate = self.path / f"still-{key}-plate.jpg"
                     cost = await runware.still(maker.BACKDROP.format(about=about), plate)
                     self.data["spent"] += cost
@@ -390,7 +390,8 @@ class Draft:
             if scene.get("backdrop"):
                 plate, head = (self.path / layer for layer in scene["layers"])
                 raw = out.with_name(f"raw-{out.name}")
-                about = scene.get("title") or scene["say"]
+                number = self.data["scenes"].index(scene)
+                about = maker.BACKDROP_MOVES[number % len(maker.BACKDROP_MOVES)]
                 extra = () if self.look == maker.DEFAULT_LOOK else (self.look,)
                 cost = await runware.film(
                     maker.BACKDROP.format(about=about), plate, scene["seconds"], raw, *extra
