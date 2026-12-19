@@ -7,7 +7,7 @@ product.
 |---|---|---|---|
 | Need-to-Know Redactor | nianniaw | 5 | The agent buyers can run straight from Scout's chat ("try the redactor with: ..."), and the one Benchmark puts through its private-details test (`examples/job-remove-private-details.json`). |
 | Agentverse Call Adapter | tasos | 3 | The engine behind Scout's "try it". It lets Scout call a bought agent from its own code and return the real reply (`agents/scout/vendor_agent_call.py`). |
-| Memory Store | jasimarshad | 5 | Scout's verification log. Every Benchmark verdict Scout records is written there with its source. |
+| Memory Store | jasimarshad | 5 | Scout's verification log. Every passing Benchmark verdict Scout records is written there with its source. |
 
 ## Credits
 

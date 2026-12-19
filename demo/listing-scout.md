@@ -10,7 +10,7 @@
 
 **Description:**
 
-Scout takes a buyer's job and a credit budget and recommends which agent to hire. It reads Benchmark's test reports and the real listing prices, explains the choice, and recommends the cheapest agent that qualifies. It recommends no purchase when nothing qualifies. Payment never improves a recommendation.
+Scout takes a buyer's job and a credit budget and recommends which agent to hire. It reads Benchmark's test reports and the real listing prices, explains the choice, and ranks what qualifies by fit, then a Benchmark pass, then price. It recommends no purchase when nothing qualifies. Payment never improves a recommendation.
 
 **Test prompt** (paste into the description; the form has no separate field):
 
@@ -19,7 +19,7 @@ I have 50 credits. Keep my source links and leave internal notes out of the summ
 **How to connect** (same description):
 
 1. Start Scout and connect its Agentverse mailbox, then leave it running.
-2. In ASI:One, open a chat with `<Scout agent address>`.
+2. In ASI:One, open a chat with `agent1qgwy7kj2gzljs2j4p000u9p9ga4qam7zqv2sq7mjy8vsdusjj7evcqhdcf6`.
 3. Send the test prompt. Scout replies in that chat with a recommendation, or with no purchase.
 4. To see the budget change, send a lower cap in the same conversation.
 

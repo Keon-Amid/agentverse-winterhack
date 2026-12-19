@@ -52,12 +52,25 @@ Read from the marketplace at 15:47 on Dec 18. Read them again before submitting.
 - Benchmark: https://asi1.ai/ai/agent1q2hvhkzsp0vuqpzplln8uptx240zdr3tdy0jmpcwg2nr5jayq6pr5xa5qsc
 - Pitch Crew: https://asi1.ai/ai/agent1qgxpktueh45094jd845deymtqzpepq8wdcnx605uaseq4a3gvu4svqa9eze
 
+## Links the submission form asks for
+
+Agentverse profiles:
+
+- Scout: https://agentverse.ai/agents/details/agent1qgwy7kj2gzljs2j4p000u9p9ga4qam7zqv2sq7mjy8vsdusjj7evcqhdcf6/profile
+- Benchmark: https://agentverse.ai/agents/details/agent1q2hvhkzsp0vuqpzplln8uptx240zdr3tdy0jmpcwg2nr5jayq6pr5xa5qsc/profile
+- Pitch Crew: https://agentverse.ai/agents/details/agent1qgxpktueh45094jd845deymtqzpepq8wdcnx605uaseq4a3gvu4svqa9eze/profile
+
+Shared ASI:One chats (in ASI:One: search icon, then **Share chat** under "Current chat"):
+
+- Benchmark to Scout: `<paste Alistair's shared chat link>`
+
 ## Built with
 
 Fetch.ai uAgents, Agentverse and ASI:One. Runware for Pitch Crew's video.
 
 ## Before submitting
 
-- Keep the "test them" sentence only if it has worked once against the live Benchmark.
+- "Test them" worked live from start to finish at 4:01 PM on Dec 18.
+- Add at least one shared ASI:One chat link. The form requires it.
 - Add the demo video link.
 - Re-read the buyer counts and prices from the marketplace.
