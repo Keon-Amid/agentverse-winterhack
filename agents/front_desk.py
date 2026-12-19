@@ -4,7 +4,7 @@ import asyncio
 import logging
 import re
 from collections.abc import AsyncGenerator, Awaitable, Callable, Hashable
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from weakref import WeakValueDictionary
 
 from agents.job import Job
@@ -154,23 +154,30 @@ class Test:
     job: Job | None
     owned: bool
     note: str = ""  # shown with the report
+    # Written on the first run. Before and after only compare fairly with the same messages.
+    messages: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def requested_by(self) -> str:
+        return "owner" if self.owned else "buyer"
 
 
-# (address, claim, job, who asked, whether to repeat the messages of the last such test)
-RunTest = Callable[[str, str, Job | None, str, bool], Awaitable[Report]]
+RunTest = Callable[[str, Test], Awaitable[Report]]
 # Sends a report to Scout, which then shows buyers its level. Says what Scout did with it:
 # "recorded", "kept" (it already has one the owner asked for) or "lost".
 Share = Callable[[Report], Awaitable[str]]
 
-ASKS_FOR_TEST = re.compile(r"\b(test|grade|check|rate|score|review|verify)\b", re.IGNORECASE)
-HANDLE = re.compile(r"^\s*(?:@(?!agent1)\S+\s+)+")
+ASKS_FOR_TEST = re.compile(
+    r"\b((?:re-?)?test|grade|check|rate|score|review|verify)\b", re.IGNORECASE
+)
 AGAIN = re.compile(
-    r"\W*(?:please\s+)?(?:can you\s+|could you\s+)?"
+    r"\W*(?:please,?\s+)?(?:(?:can|could) you\s+(?:please,?\s+)?)?"
     r"(?:re-?test|re-?run|(?:test|try|run|check)(?:\s+(?:it|this|that|them|my agent|the test))?\s+again|again)"
-    r"(?:\s+(?:it|this|that|them|please|now))*\W*",
+    r"(?:,?\s+(?:it|this|that|them|my agent|please|now))*\W*",
     re.IGNORECASE,
 )
 SCOUT_TIMEOUT_SECONDS = 25  # don't hold a finished report back for longer than this
+SCOUT_TEST_TIMEOUT_SECONDS = 90  # Scout stops waiting for all the results after 100s
 
 
 class FrontDesk:
@@ -188,6 +195,7 @@ class FrontDesk:
         self._run_test = run_test
         self._ask_model = ask_model
         self._own_address = own_address
+        self._mentions = re.compile(rf"^\s*(?:@(?:{own_address}[,:]?|(?!agent1)\S+)\s+)+")
         self._share = share
         self._privacy_job = privacy_job
         self._removal_job = removal_job
@@ -200,23 +208,27 @@ class FrontDesk:
         self._background: set[asyncio.Task] = set()
 
     async def answer(self, chat: Hashable, text: str) -> str | AsyncGenerator[str] | None:
-        # ASI:One users reach us by mentioning our address, which is never the agent to test.
+        # Strip routing mentions before looking for "Job:" so its contents stay untouched.
+        text = self._mentions.sub("", text)
         job_start = JOB.search(text)
         end = job_start.start() if job_start else len(text)
-        # With an @ it's how they reached us. Without one, they want us to test ourselves.
-        about_us = re.search(rf"(?<!@)\b{self._own_address}\b", text[:end])
+        about_us = re.search(rf"\b{self._own_address}\b", text[:end])
         request_text = re.sub(rf"@?{self._own_address}\b", "", text[:end])
-        request_text = HANDLE.sub("", request_text)
         text = (request_text + text[end:]).strip()
         if text == BUSY or text == self._reported.get(chat):
             return None  # Don't test again when a bot echoes our reply.
         if chat in self._busy:
             return BUSY
+        targets = ADDRESS.findall(request_text)
+        # A declined job must never enter a pending test's history or replay it.
+        again = AGAIN.fullmatch(text)
+        if about_us and not targets and (job_start or ASKS_FOR_TEST.search(request_text) or again):
+            return OURSELVES
         self._idle.pop(chat, None)
         self._busy.add(chat)
         testing = False
         try:
-            if chat in self._last and AGAIN.fullmatch(text):
+            if chat in self._last and again:
                 test, before = self._last[chat]
                 answer = await self._start(chat, test, before=before)
                 testing = not isinstance(answer, str)
@@ -226,16 +238,13 @@ class FrontDesk:
             if sum(turn["from"] == "tester" for turn in history) >= limit:
                 return None
             # Permission and private job text belong to the agents the customer named.
-            targets = ADDRESS.findall(request_text)
             previous = self._addresses(history, MAX_COMPARED)
             if previous and set(targets) - set(previous):
                 history.clear()
             history.append({"from": "customer", "text": text})
             job = _job(history)
             addresses = self._addresses(history, MAX_COMPARED)
-            if about_us and not targets and ASKS_FOR_TEST.search(request_text):
-                reply = OURSELVES
-            elif not addresses:
+            if not addresses:
                 reply = await self._explain(chat, history)
             else:
                 request = await self._ask_model(READ_REQUEST, {"chat": history}, REQUEST_SCHEMA)
@@ -294,16 +303,19 @@ class FrontDesk:
             yield ""  # consumed by answer()
             self._reported.pop(chat, None)
             # Different agents don't slow each other down, so test them side by side.
-            asked_by = "owner" if test.owned else "buyer"
             results = await asyncio.gather(
-                *(
-                    self._in_turn(address, test.claim, test.job, asked_by, before is not None)
-                    for address in test.addresses
-                ),
+                *(self._in_turn(address, test) for address in test.addresses),
                 return_exceptions=True,
             )
+            unfinished = []
             for address, report in zip(test.addresses, results, strict=True):
                 if isinstance(report, BaseException):
+                    logger.error("Could not finish testing %s", address, exc_info=report)
+                    why = report if isinstance(report, ScoringError) else "my side had a problem."
+                    unfinished.append(
+                        f"I couldn't finish testing {address}, so there's no verdict on it: {why} "
+                        "Please try again."
+                    )
                     continue
                 piece = ("\n\n---\n\n" if said else "") + report.text()
                 if before and address in before:
@@ -314,40 +326,35 @@ class FrontDesk:
                 if report.passed:
                     passed.append(report)
             self._last[chat] = test, (before or {}) | reports
-            for failure in results:
-                if isinstance(failure, BaseException):
-                    raise failure
             # Every test goes on Scout's list. Scout only counts fails, without naming the agent:
             # anyone could describe a rival wrongly and make it fail.
             fails = [report for report in reports.values() if not report.passed]
             for report in fails:
                 self._in_background(self._share(report))
-            follow_ups = [test.note] if test.note else []
+            follow_ups = [test.note] if reports and test.note else []
             if fails:
                 follow_ups.append(FAIL_IS_COUNTED if test.owned else FOR_BUYERS)
             if test.owned and any(not c.passed for r in reports.values() for c in r.checks):
                 follow_ups.append(AGAIN_HINT)
             if passed:
                 follow_ups.append(await self._list_with_scout(passed))
-            for follow_up in follow_ups:
-                said.append("\n\n" + follow_up)
+            for follow_up in follow_ups + unfinished:
+                said.append(("\n\n" if said else "") + follow_up)
                 yield said[-1]
-        except ScoringError as error:
-            yield f"I couldn't finish this test, so there's no verdict: {error} Please try again."
         except Exception:
             logger.exception("test failed")
             yield "Something went wrong on my side, so there's no verdict. Please try again."
         finally:
             self._chats.pop(chat, None)  # the next request starts fresh
-            if said:
+            if reports:
                 self._reported[chat] = "".join(said)  # so they can ask about it
             self._finish(chat)
 
-    async def _in_turn(self, address: str, *test) -> Report:
+    async def _in_turn(self, address: str, test: Test) -> Report:
         # Two tests of one agent at once could slow it down and look like its fault.
         turn = self._turns.setdefault(address, asyncio.Lock())
         async with turn:
-            return await self._run_test(address, *test)
+            return await self._run_test(address, test)
 
     def _finish(self, chat: Hashable):
         # Keep recent follow-ups without evicting a test that's still running.
@@ -366,12 +373,14 @@ class FrontDesk:
             jobs = {None: None, "privacy": self._privacy_job, "private-details": self._removal_job}
             job = jobs[request.get("check")]
             agents = request["agents"]
+            if not isinstance(agents, list) or not 1 <= len(agents) <= MAX_COMPARED:
+                raise ValueError
             if all(isinstance(agent, str) for agent in agents):  # test.request@1: one shared claim
                 agents = [{"address": agent, "claim": request["claim"]} for agent in agents]
             claims = {agent["address"]: agent["claim"].strip()[:300] for agent in agents}
             known = all(ADDRESS.fullmatch(a) and a != self._own_address for a in claims)
-            if not (known and all(claims.values()) and 1 <= len(agents) == len(claims) <= 3):
-                raise ValueError(request)
+            if not known or not all(claims.values()) or len(agents) != len(claims):
+                raise ValueError
         except (KeyError, TypeError, ValueError, AttributeError):
             return {"reports": [], "untested": [], "error": "I can't read that test request."}
         if len(self._busy) >= MAX_WAITING:
@@ -382,8 +391,10 @@ class FrontDesk:
             }
 
         async def test(address: str, claim: str) -> Report:
-            fits = job is not None and await self._works_on_text(claim)
-            return await self._in_turn(address, claim, job if fits else None, "buyer", False)
+            async with asyncio.timeout(SCOUT_TEST_TIMEOUT_SECONDS):
+                fits = job is not None and await self._works_on_text(claim)
+                pick = Test([address], claim, job if fits else None, owned=False)
+                return await self._in_turn(address, pick)
 
         turn = object()  # holds a place in the queue like any other customer
         self._busy.add(turn)
@@ -394,7 +405,11 @@ class FrontDesk:
             )
         finally:
             self._busy.discard(turn)
-        untested = [a for a, r in zip(claims, results, strict=True) if isinstance(r, BaseException)]
+        untested = []
+        for address, result in zip(claims, results, strict=True):
+            if isinstance(result, BaseException):
+                logger.error("Could not finish testing %s", address, exc_info=result)
+                untested.append(address)
         return {
             "reports": [asdict(r) for r in results if isinstance(r, Report)],
             "untested": untested,
@@ -440,10 +455,7 @@ class FrontDesk:
         one = len(reports) == 1
         which = "this agent" if one else f"the {len(reports)} agents that passed"
         if "lost" in outcomes:
-            return (
-                f"I couldn't confirm that Scout added {which} to its list of tested agents. "
-                'Say "test again" to retry.'
-            )
+            return f"Scout didn't answer just now, so I'll keep trying to add {which} to its list."
         if "kept" in outcomes:  # only ever instead of a buyer's report
             subject = "this agent" if one else "at least one of them"
             return (

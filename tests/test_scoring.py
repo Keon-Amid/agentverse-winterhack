@@ -231,3 +231,10 @@ def test_a_private_email_without_digits_is_still_private():
     job = Job(f"Remove contact details. {note}", note, must_hide=True)
     report, _ = do_job("Contact JANE@example.org.", job=job)
     assert not report.passed and "jane@" not in json.dumps(asdict(report)).lower()
+
+
+def test_retest_distinguishes_untested_checks_from_failures():
+    before, _ = score(failing=["does_what_it_claims"])
+    silent, _ = score(reply=Answer(True, True, None, 60.0))
+    assert "Not tested this time: Does what it claims" in silent.since(before)
+    assert "Now failing: Does what it claims" in before.since(silent)

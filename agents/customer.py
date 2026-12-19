@@ -1,6 +1,7 @@
 """Talks to another agent the way a customer would: send a chat message, wait for the answer."""
 
 import asyncio
+import json
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -21,7 +22,6 @@ from uagents_core.types import DeliveryStatus
 from agents.common import chat_reply
 
 REPLY_TIMEOUT_SECONDS = 60
-TEST_REQUEST = '"test_request"'  # the only thing a never-answered agent can ask us
 # An answer can be several messages, so listen this long after it looks finished.
 SETTLE_SECONDS = 2
 
@@ -120,19 +120,29 @@ class Customer:
             ctx.logger.exception("Could not acknowledge chat message")
         if inbox is not None:
             return
-        if (
-            (sender in self._never_answer and TEST_REQUEST not in msg.text())
-            or key in self._finished
-            or any(sender == who for who, _ in self._waiting)
-        ):
+        text = msg.text().strip()
+        if sender in self._never_answer:
+            # Scout may ask for a test in another chat, even while we're sending it a report.
+            welcome = _is_test_request(text)
+        else:
+            welcome = all(sender != who for who, _ in self._waiting)
+        if not welcome or key in self._finished:
             # Never answer an agent we are testing, or the two of us could talk forever.
             ctx.logger.warning(f"Ignored a late or stray message from {sender}")
-        elif self._on_request and (text := msg.text().strip()):
+        elif self._on_request and text:
             await self._on_request(ctx, sender, text)
 
     async def _on_ack(self, ctx: Context, sender: str, msg: ChatAcknowledgement):
         if (sender, ctx.session) in self._waiting:
             self._acknowledged.add((sender, ctx.session))
+
+
+def _is_test_request(text: str) -> bool:
+    try:
+        message = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(message, dict) and "test_request" in message
 
 
 def _since(started: float) -> float:

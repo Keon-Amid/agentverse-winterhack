@@ -32,8 +32,9 @@ from uagents_core.types import DeliveryStatus
 
 from agents.common import chat_reply
 from agents.customer import REPLY_TIMEOUT_SECONDS, Answer, Customer, describe
-from agents.front_desk import FrontDesk
+from agents.front_desk import FrontDesk, Test
 from agents.job import Job
+from agents.outbox import Outbox
 from agents.scoring import (
     MESSAGES_SCHEMA,
     Ask,
@@ -50,11 +51,11 @@ logger = logging.getLogger(__name__)
 MAILBOX_WAIT_SECONDS = 600
 PORT = 8002
 SCOUT = "agent1qgwy7kj2gzljs2j4p000u9p9ga4qam7zqv2sq7mjy8vsdusjj7evcqhdcf6"
-MAX_REMEMBERED = 512
 EXAMPLES = Path(__file__).parent.parent / "examples"
 PRIVACY_JOB = EXAMPLES / "job.json"
 REMOVAL_JOB = EXAMPLES / "job-remove-private-details.json"
 REPORTS = Path("out/tester")  # the latest report on each agent tested in chat
+OUTBOX_INTERVAL_SECONDS = 60
 
 
 def agent_address(value: str) -> str:
@@ -211,35 +212,53 @@ def serve():
             except Exception:
                 ctx.logger.exception("Could not deliver chat reply")
 
-    written: dict[tuple[str, str], dict] = {}
-
-    async def test(
-        address: str, claim: str, job: Job | None, requested_by: str, again: bool
-    ) -> Report:
+    async def test(address: str, request: Test) -> Report:
         async def model(instructions: str, data: dict, schema: dict) -> dict:
             if schema is not MESSAGES_SCHEMA:
                 return await ask_asi_one(instructions, data, schema)
-            # Before and after only compare fairly if the agent gets the same messages.
-            if not again or (address, claim) not in written:
-                written[address, claim] = await ask_asi_one(instructions, data, schema)
-                if len(written) > MAX_REMEMBERED:
-                    del written[next(iter(written))]
-            return written[address, claim]
+            if not request.messages:
+                request.messages.update(await ask_asi_one(instructions, data, schema))
+            return request.messages
 
-        report = await score(lambda message: ask(address, message), address, claim, job, model)
-        report = replace(report, requested_by=requested_by)
-        save(report, REPORTS / f"{address}-{'job' if job else 'check'}.json")
+        report = await score(
+            lambda message: ask(address, message), address, request.claim, request.job, model
+        )
+        report = replace(report, requested_by=request.requested_by)
+        save(report, REPORTS / f"{address}-{'job' if request.job else 'check'}.json")
         return report
 
-    async def share(report: Report) -> str:
-        answer = await ask(SCOUT, to_json(report))
+    async def send_to_scout(report: dict) -> str:
+        answer = await ask(SCOUT, json.dumps(report, indent=2, ensure_ascii=False))
         for said, outcome in (("Recorded", "recorded"), ("Kept", "kept")):
             if (answer.text or "").startswith(said):
                 return outcome
         logger.warning("Scout did not record a report: %s", describe(answer))
         return "lost"
 
+    outbox = Outbox(REPORTS / "outbox", send_to_scout)
+
+    async def share(report: Report) -> str:
+        data = asdict(report)
+        try:
+            outcome = await send_to_scout(data)
+        except BaseException:
+            # Also catches cancellation when FrontDesk times out waiting on Scout.
+            outbox.add(data)
+            raise
+        if outcome == "lost":
+            outbox.add(data)
+        return outcome
+
     agent, ask = make_tester(on_request)
+
+    # uAgents runs an interval handler once on start, then every period seconds.
+    @agent.on_interval(period=OUTBOX_INTERVAL_SECONDS)
+    async def deliver_outbox(_ctx: Context):
+        try:
+            await outbox.deliver()
+        except Exception:
+            logger.exception("Could not deliver waiting reports")
+
     jobs = Job.load(PRIVACY_JOB), Job.load(REMOVAL_JOB)
     desk = FrontDesk(test, ask_asi_one, agent.address, share, *jobs)
     agent.run()

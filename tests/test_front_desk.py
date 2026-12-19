@@ -20,14 +20,14 @@ def desk(
 ):
     tested = []
 
-    async def run_test(address, claim, job, requested_by, again):
-        tested.append((address, claim, job))
-        front.again.append(again)
+    async def run_test(address, request):
+        tested.append((address, request.claim, request.job))
+        front.requests.append(request)
         ok = passes.pop(0) if isinstance(passes, list) else passes
         if test:
             await test()
         checks = [Check("replied_in_time", True, ok, "1s")]
-        return Report(address, claim, ok, checks, None, requested_by)
+        return Report(address, request.claim, ok, checks, None, request.requested_by)
 
     async def model(instructions, data, schema):
         if "reply" in schema["properties"]:
@@ -50,7 +50,7 @@ def desk(
         return {True: "recorded", False: "lost"}.get(scout, scout)
 
     front = FrontDesk(run_test, model, US, share, PRIVACY_JOB, REMOVAL_JOB)
-    front.shared, front.levels, front.asked, front.again = [], [], [], []
+    front.shared, front.levels, front.asked, front.requests = [], [], [], []
     front.counted = []
     return front, tested
 
@@ -336,7 +336,8 @@ def test_declines_to_grade_itself_even_after_another_request():
 def test_test_again_repeats_the_same_test_and_shows_what_changed():
     front, tested = desk(passes=[False, True], removal_check=True)
     first, second = chat_with(front, f"Test my {THEM}. It redacts.", "@benchmark test again!")
-    assert "test again" in first[-1] and tested[0] == tested[1] and front.again == [False, True]
+    assert "test again" in first[-1] and tested[0] == tested[1]
+    assert front.requests[0] is front.requests[1]  # so it can reuse the same messages
     assert "it was **FAIL** (0 of 1" in second[0] and "Now passing: Replied within" in second[0]
     assert "Scout now lists this agent" in second[-1]
 
@@ -457,7 +458,8 @@ def test_never_claims_an_agent_is_listed_unless_scout_confirmed():
         front, _ = desk(scout=scout)
         (report,) = chat_with(front, f"Test my {THEM}")
         text = "".join(report)
-        assert "**PASS**" in text and "couldn't confirm" in text and "now lists" not in text
+        assert "**PASS**" in text and "keep trying to add this agent" in text
+        assert "now lists" not in text and "test again" not in text
 
 
 def test_a_slow_scout_does_not_hold_back_the_report(monkeypatch):
@@ -469,7 +471,17 @@ def test_a_slow_scout_does_not_hold_back_the_report(monkeypatch):
 
     front._share = share
     (report,) = chat_with(front, f"Test my {THEM}")
-    assert "**PASS**" in report[0] and "couldn't confirm" in report[-1]
+    assert "**PASS**" in report[0] and "keep trying to add this agent" in report[-1]
+    assert "now lists" not in report[-1] and "test again" not in report[-1]
+
+
+def test_tells_the_customer_plural_when_several_passes_wait_for_scout():
+    other = "agent1" + "p" * 59
+    front, _ = desk(scout=False, removal_check=True)
+    (report,) = chat_with(front, f"Test my {THEM} and {other}. They redact.")
+    text = report[-1]
+    assert "keep trying to add the 2 agents that passed to its list" in text
+    assert "now lists" not in text and "test again" not in text
 
 
 def test_says_so_when_scout_already_lists_the_owners_report():
@@ -504,3 +516,87 @@ def test_scouts_check_is_swapped_for_the_normal_test_when_it_would_be_unfair():
         front, tested = desk(handles_text=handles_text)
         ask_for_scout(front, agents=[{"address": THEM, "claim": "Makes videos"}], check="privacy")
         assert tested == [(THEM, "Makes videos", job)]
+
+
+@pytest.mark.parametrize("error", [asyncio.CancelledError, ScoringError])
+def test_a_broken_comparison_still_replies_and_shares_completed_reports(error):
+    other = "agent1" + "p" * 59
+    third = "agent1" + "r" * 59
+    attempts = iter(range(3))
+
+    async def test():
+        if next(attempts) == 0:
+            raise error("interrupted")
+
+    front, _ = desk(test=test, passes=[True, True, False], removal_check=True)
+    pieces, hello = chat_with(front, f"Test my {THEM}, {other} and {third}. They redact.", "hello")
+    assert front.shared == [other] and front.counted == [third]
+    assert "no verdict" in pieces[-1] and THEM in pieces[-1]
+    assert ("interrupted" in pieces[-1]) is (error is ScoringError)  # ours to explain, not theirs
+    assert "**PASS**" in pieces[0] and "**FAIL**" in pieces[1] and hello == HELP
+
+
+def test_scout_cannot_turn_object_keys_into_test_targets():
+    front, tested = desk()
+    result = ask_for_scout(front, agents={THEM: "not a listing"})
+    assert result["error"] and not tested
+
+
+@pytest.mark.parametrize("target", [US, f"@{US}"])
+def test_a_self_test_does_not_repeat_the_previous_target(target):
+    front, tested = desk()
+    _, reply = chat_with(front, f"Test my {THEM}", f"Test {target} again")
+    assert reply == OURSELVES and len(tested) == 1
+
+
+@pytest.mark.parametrize("verb", ["Test", "Retest", ""])
+def test_a_declined_self_test_cannot_send_its_private_job_to_a_pending_target(verb):
+    front, tested = desk(owner_agreed=lambda data: data["chat"][-1]["text"] == "yes")
+    _, reply, _ = chat_with(
+        front, f"Test {THEM}. It plans trips.", f"{verb} {US}. Job: {JOB}", "yes"
+    )
+    assert reply == OURSELVES
+    assert tested == [(THEM, "Plans trips", None)]
+
+
+def test_scout_gets_finished_reports_before_its_deadline(monkeypatch):
+    other = "agent1" + "p" * 59
+    monkeypatch.setattr(front_desk, "SCOUT_TEST_TIMEOUT_SECONDS", 0.03, raising=False)
+    attempts = iter(range(3))
+
+    async def test():
+        if next(attempts) == 0:
+            await asyncio.Event().wait()
+
+    front, _ = desk(test=test)
+
+    async def go():
+        request = {"agents": [THEM, other], "claim": "Plans trips"}
+        result = await asyncio.wait_for(front.test_for_scout(request), 1)
+        assert result["untested"] == [THEM] and result["error"]
+        assert [r["agent"] for r in result["reports"]] == [other]
+        assert "**PASS**" in (await say(front, f"Test my {THEM}"))[0]
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize(
+    "again",
+    [
+        "Test again, please!",
+        "Please, test it again.",
+        "Can you retest my agent?",
+        "Could you please test again?",
+    ],
+)
+def test_polite_retest_requests_repeat_the_same_job(again):
+    front, tested = desk()
+    chat_with(front, f"Test my {THEM}. Job: {JOB}", again)
+    assert len(tested) == 2 and front.requests[0] is front.requests[1]
+
+
+def test_a_job_after_a_chat_mention_keeps_our_address_as_content():
+    front, tested = desk(owner_agreed=lambda data: len(data["chat"]) > 1)
+    message = f"Summarize the profile for @{US}."
+    chat_with(front, f"Test {THEM}. It summarizes.", f"@benchmark Job: {message}")
+    assert tested == [(THEM, "Plans trips", Job(message, ""))]

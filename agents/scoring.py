@@ -76,14 +76,23 @@ class Report:
 
     def since(self, before: "Report") -> str:
         """What changed since an earlier run of the same test."""
-        was = {check.name: check.passed is True for check in before.checks}
-        now = {check.name: check.passed is True for check in self.checks}
-        fixed = [LABELS[name] for name in now if now[name] and not was.get(name)]
-        broken = [LABELS[name] for name in now if was.get(name) and not now[name]]
+        was = {check.name: check.passed for check in before.checks}
         parts = [f"**Since last time:** it was **{before.verdict}."]
-        parts += [f"Now passing: {'; '.join(fixed)}."] if fixed else []
-        parts += [f"No longer passing: {'; '.join(broken)}."] if broken else []
-        return " ".join(parts if fixed or broken else [*parts, "No check changed."])
+        for result, label in [
+            (True, "Now passing"),
+            (False, "Now failing"),
+            (None, "Not tested this time"),
+        ]:
+            changed = [
+                LABELS[c.name]
+                for c in self.checks
+                if c.passed is result and was.get(c.name) is not result
+            ]
+            if changed:
+                parts.append(f"{label}: {'; '.join(changed)}.")
+        if len(parts) == 1:
+            parts.append("No check changed.")
+        return " ".join(parts)
 
     def text(self) -> str:
         marks = {True: "✅", False: "❌", None: "not tested"}

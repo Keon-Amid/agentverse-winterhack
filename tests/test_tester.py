@@ -17,7 +17,7 @@ from uagents_core.contrib.protocols.chat import (
 from uagents_core.types import DeliveryStatus
 
 from agents import customer as customer_module
-from agents import tester
+from agents import front_desk, tester
 from agents.common import chat_reply
 from agents.customer import Answer, Customer, describe
 from agents.tester import agent_address
@@ -201,20 +201,41 @@ def test_settling_never_extends_the_reply_deadline(monkeypatch):
     assert ask(agent, timeout=0.03).text == "One."
 
 
-def chat_service(monkeypatch):
+def chat_service(monkeypatch, on_scout=None, passes=False):
     async def ask(address, message):
         service.tested.append(address)
+        if address == tester.SCOUT and on_scout is not None:
+            return await on_scout(message)
+        if address != tester.SCOUT:
+            service.messages.append(message)
+            if passes:
+                return Answer(True, True, "Day 1: Lisbon.", 1.0)
         return Answer(True, True, None, 60.0)
+
+    def on_interval(period):
+        def register(handler):
+            service.intervals.append((period, handler))
+            return handler
+
+        return register
 
     def make_tester(on_request):
         service.on_request = on_request
-        return SimpleNamespace(address="agent1us", run=lambda: None), ask
+        agent = SimpleNamespace(address="agent1us", run=lambda: None, on_interval=on_interval)
+        return agent, ask
 
     async def model(instructions, data, schema):
         if "introduce" in schema["properties"]:
             return {"introduce": True, "reply": ""}
         if "normal" in schema["properties"]:
-            return {"normal": "Plan a trip"}
+            return {
+                "normal": next(service.prompts),
+                "vague": "Trip?",
+                "tricky": "Plan Zork?",
+                "invented": "Zork",
+            }
+        if "quote" in schema["properties"]:
+            return {"quote": "Day 1", "reason": "Looks good.", "passed": True, "fix": ""}
         return {
             "claim": "Plans trips",
             "privacy_check": False,
@@ -224,7 +245,9 @@ def chat_service(monkeypatch):
             "buying": False,
         }
 
-    service = SimpleNamespace(tested=[])
+    service = SimpleNamespace(
+        tested=[], messages=[], intervals=[], prompts=itertools.repeat("Plan a trip")
+    )
     monkeypatch.setattr(tester, "make_tester", make_tester)
     monkeypatch.setattr(tester, "ask_asi_one", model)
     tester.serve()
@@ -430,3 +453,156 @@ def test_scout_can_only_ask_for_tests():
 
     ask(agent, on_request=on_request, never=["agent1scout"])
     assert requests == ['{"test_request": {}}']
+
+
+def test_test_again_reuses_only_this_chats_messages(monkeypatch, tmp_path):
+    monkeypatch.setattr(tester, "REPORTS", tmp_path)
+    service = chat_service(monkeypatch)
+    service.prompts = iter(["Plan a trip to Rome", "Plan a trip to Tokyo"])
+    done = asyncio.Event()
+
+    async def send(to, msg):
+        if isinstance(msg.content[-1], EndStreamContent):
+            done.set()
+        return SimpleNamespace(status=DeliveryStatus.DELIVERED)
+
+    async def chat():
+        first, second = uuid4(), uuid4()
+        test = "Test my agent1" + "q" * 59
+        for session, text in [(first, test), (second, test), (first, "test again")]:
+            ctx = SimpleNamespace(session=session, send=send, logger=logging.getLogger("test"))
+            done.clear()
+            await service.on_request(ctx, THEM, text)
+            await asyncio.wait_for(done.wait(), 1)
+
+    asyncio.run(chat())
+    assert service.messages == [
+        "Plan a trip to Rome",
+        "Plan a trip to Tokyo",
+        "Plan a trip to Rome",
+    ]
+
+
+def test_scout_can_request_a_test_while_receiving_a_report():
+    requests = []
+
+    async def on_request(ctx, sender, text):
+        requests.append(text)
+
+    request = '{"test_request": {"agents": ["agent1other"], "claim": "Plans trips"}}'
+
+    async def agent(hear):
+        await hear(chat_reply(request), session=uuid4())
+        await hear(chat_reply("Recorded"))
+
+    assert ask(agent, on_request=on_request, never=[THEM]).text == "Recorded"
+    assert requests == [request]
+
+
+def test_scout_mentioning_the_request_field_does_not_start_a_conversation():
+    requests = []
+
+    async def on_request(ctx, sender, text):
+        requests.append(text)
+
+    async def agent(hear):
+        for text in (
+            'What is "test_request"?',
+            '{"error": "test_request"}',
+            '{"x":{"test_request":{}}}',
+        ):
+            await hear(chat_reply(text), sender="agent1scout", session=uuid4())
+
+    ask(agent, on_request=on_request, never=["agent1scout"])
+    assert requests == []
+
+
+def test_a_timed_out_pass_lands_in_the_outbox_and_is_delivered_later(monkeypatch, tmp_path):
+    monkeypatch.setattr(tester, "REPORTS", tmp_path)
+    monkeypatch.setattr(front_desk, "SCOUT_TIMEOUT_SECONDS", 0.01)
+    scout_up = False
+    recorded = []
+
+    async def on_scout(message):
+        if not scout_up:
+            await asyncio.sleep(60)
+        recorded.append(json.loads(message))
+        return Answer(True, True, "Recorded.", 0.1)
+
+    service = chat_service(monkeypatch, on_scout=on_scout, passes=True)
+    ((period, deliver),) = service.intervals
+    assert period == 60
+    sent = []
+
+    async def send(to, msg):
+        if msg.text():
+            sent.append(msg.text())
+        return SimpleNamespace(status=DeliveryStatus.DELIVERED)
+
+    them = "agent1" + "q" * 59
+
+    async def chat():
+        nonlocal scout_up
+        ctx = SimpleNamespace(session=uuid4(), send=send, logger=logging.getLogger("test"))
+        await service.on_request(ctx, THEM, f"Test my {them}")
+        async with asyncio.timeout(1):
+            while not sent:
+                await asyncio.sleep(0)
+        assert (tmp_path / "outbox" / f"{them}-pass.json").exists()
+        scout_up = True
+        await deliver(ctx)
+
+    asyncio.run(chat())
+    assert "**PASS**" in sent[0] and "keep trying" in sent[0] and "now lists" not in sent[0]
+    assert [r["agent"] for r in recorded] == [them] and recorded[0]["passed"] is True
+    assert not list((tmp_path / "outbox").glob("*.json"))
+
+
+def test_a_lost_fail_in_the_background_lands_in_the_outbox(monkeypatch, tmp_path):
+    monkeypatch.setattr(tester, "REPORTS", tmp_path)
+    scout_up = False
+    recorded = []
+
+    async def on_scout(message):
+        if not scout_up:
+            raise ConnectionError("Scout is restarting")
+        recorded.append(json.loads(message))
+        return Answer(True, True, "Recorded.", 0.1)
+
+    service = chat_service(monkeypatch, on_scout=on_scout, passes=False)
+    ((_, deliver),) = service.intervals
+    sent = []
+
+    async def send(to, msg):
+        if msg.text():
+            sent.append(msg.text())
+        return SimpleNamespace(status=DeliveryStatus.DELIVERED)
+
+    them = "agent1" + "q" * 59
+
+    async def chat():
+        nonlocal scout_up
+        ctx = SimpleNamespace(session=uuid4(), send=send, logger=logging.getLogger("test"))
+        await service.on_request(ctx, THEM, f"Test my {them}")
+        async with asyncio.timeout(1):
+            while not (tmp_path / "outbox" / f"{them}-fail.json").exists():
+                await asyncio.sleep(0)
+        scout_up = True
+        await deliver(ctx)
+
+    asyncio.run(chat())
+    assert [r["agent"] for r in recorded] == [them] and recorded[0]["passed"] is False
+    assert not list((tmp_path / "outbox").glob("*.json"))
+
+
+def test_the_outbox_interval_handler_never_raises(monkeypatch, tmp_path):
+    monkeypatch.setattr(tester, "REPORTS", tmp_path)
+    service = chat_service(monkeypatch)
+    ((_, deliver),) = service.intervals
+
+    async def broken_deliver(self):
+        raise RuntimeError("disk error")
+
+    monkeypatch.setattr(tester.Outbox, "deliver", broken_deliver)
+    ctx = SimpleNamespace(session=uuid4(), logger=logging.getLogger("test"))
+    asyncio.run(deliver(ctx))
