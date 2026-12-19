@@ -101,12 +101,12 @@ Lets Scout test agents for a buyer who said yes, without the buyer leaving Scout
 
 - **Call:** one chat message from Scout's address to the tester. The answer comes back in the same chat, as one message. Wait up to 120 seconds. The tester ignores anything else Scout sends, so the two can't end up in a loop.
 - **Input:** `{"test_request": {"agents": [{"address": "agent1q...", "claim": "<what its listing says it does>"}], "check": null | "privacy" | "private-details"}}`, with 1 to 3 agents. Each agent is tested on its own claim, so send the seller's promise, not the buyer's wish.
-- **Check:** `null` runs the normal test. Send `"privacy"` (also checks source links) or `"private-details"` only when the buyer cares about that: every agent then gets the same job, so they can be compared. An agent that doesn't work on text gets the normal test instead, because failing a video maker on rewriting a notice would say nothing about it.
+- **Which test:** `"check": null` runs the normal test. Send `"privacy"` (also checks source links) or `"private-details"` only when the buyer cares about that: every agent then gets the same job, so they can be compared. An agent that doesn't work on text gets the normal test instead, because failing a video maker on rewriting a notice would say nothing about it.
 - **Output:** `{"test_results": {"reports": [test.report, ...], "untested": [addresses], "error": null | "<why>"}}`. Every report has `requested_by: "buyer"`.
 - **Fails are included, for this buyer only.** Scout may count them, but must not name them to anyone else, because anyone could ask for a test to make a rival look bad.
 - **Old format:** `test.request@1` (a list of addresses and one shared `claim`) still works.
 - **Sample:** `{"test_request": {"agents": [{"address": "agent1q...", "claim": "Removes private details from text"}], "check": "private-details"}}`
-- **Tests:** `uv run pytest -q tests/test_front_desk.py tests/test_tester.py`
+- **Check:** `uv run pytest -q tests/test_front_desk.py tests/test_tester.py`
 
 ### scout.plan@5: Scout → Pitch Crew
 
