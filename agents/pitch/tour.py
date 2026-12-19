@@ -893,12 +893,14 @@ async def record(
     log: Log = _quiet,
     public_only: bool = False,
     hold: float = 0.0,
+    script: str = "",
 ) -> dict:
     """Open `url` in headless Chrome at 1280x704, record the screen while touring the page, and return
     {"video": "own-<12 hex>.mp4" (saved in `folder`), "seconds", "title", "text", "steps": [{"at", "did", "text"}]}.
 
     `public_only` is for a page a stranger asked for: nothing on this machine or network is opened.
     `hold` keeps filming that many seconds after the tour, for a page that plays by itself.
+    `script` is run in the page once filming has started, for our own pages only.
     """
     folder = Path(folder)
     cannot = TourError(f"I couldn't open {url} in Chrome.")
@@ -938,6 +940,8 @@ async def record(
                     maxHeight=HEIGHT,
                 )
                 await asyncio.wait_for(film.first.wait(), 5)
+                if script:
+                    await chrome.js(script)
             except (TimeoutError, ConnectionError, aiohttp.ClientError, OSError) as error:
                 raise cannot from error
             steps: list[dict] = [{"at": 0.0, "did": "Opened the page", "text": ""}]
