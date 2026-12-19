@@ -18,7 +18,7 @@ The form at https://hackathons.crewbasecollective.com/ (sign in, open the event,
 | Short description (one-liner) | `Know what to buy. Know it works. Show it off: three agents that tell a team which creations to buy, test them, and make the demo video.` |
 | Demo video link | the uploaded video (YouTube unlisted or Drive, "anyone with the link") |
 | Git link | `https://github.com/Keon-Amid/agentverse-winterhack` |
-| App URL (live app) | the shared ASI:One chat link; if there isn't one, Scout's page `https://asi1.ai/ai/agent1qgwy7kj2gzljs2j4p000u9p9ga4qam7zqv2sq7mjy8vsdusjj7evcqhdcf6` |
+| App URL (live app) | `https://asi1.ai/shared-chat/1345f710-601e-4503-8d04-755985ab201f` (Scout's shared chat) |
 | Tracks | Agent-to-Agent Communication |
 | Sponsors used | Fetch.ai; Runware |
 | Participants | add alistair, keon and brendan by their email |
@@ -84,7 +84,9 @@ Agentverse profiles:
 
 Shared ASI:One chats (in ASI:One: search icon, then **Share chat** under "Current chat"):
 
-- Benchmark to Scout: `<paste Alistair's shared chat link>`
+- Scout (picks, the Redactor, test them, verified agents): https://asi1.ai/shared-chat/1345f710-601e-4503-8d04-755985ab201f
+- Benchmark: `<paste Alistair's shared chat link>`
+- Pitch Crew: `<paste Keon's shared chat link>`
 
 ## Built with
 
