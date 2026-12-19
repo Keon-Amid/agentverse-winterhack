@@ -578,6 +578,14 @@ def test_a_project_made_of_agents_is_shown_by_filming_real_answers_from_them(tmp
 
     readme = "| **Scout** | picks | [Chat](https://asi1.ai/ai/agent1q" + "a" * 58 + ") |\n"
     readme += "- Benchmark: `agent1q" + "b" * 58 + "`"
+
+    async def writer(brief, data, schema):
+        assert data["agents"][0] == {"name": "Scout", "about": "Scout picks Chat"}
+        return {"message_1": "I have 50 credits for a recipe app. What should I buy?",
+                "message_2": "agent1q" + "c" * 58, "message_3": ""}  # fmt: skip
+
+    jobs = asyncio.run(talk.first_messages(talk.agents_in(readme), readme, writer))
+    assert jobs == ["I have 50 credits for a recipe app. What should I buy?", talk.QUESTION]
     names = [agent["name"] for agent in talk.agents_in(readme)]
     assert names == ["Scout", "Benchmark"] and "<b>FAIL</b>" in talk.page(
         [{"name": "B", "address": "agent1q" + "b" * 58, "question": "?", "answer": "**FAIL** <x>",

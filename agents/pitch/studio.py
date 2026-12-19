@@ -602,7 +602,7 @@ async def plain_errors(request: web.Request, handler):
 async def film_agents(readme: str, folder: Path, log) -> dict | None:
     from agents.pitch import talk  # Chrome is only needed when this is used
 
-    return await talk.film(readme, folder, log)
+    return await talk.film(readme, folder, log, write=maker.ask_patiently)
 
 
 def make_app(
