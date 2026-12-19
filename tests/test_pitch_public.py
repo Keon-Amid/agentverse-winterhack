@@ -62,8 +62,8 @@ def test_strangers_share_one_filming_budget_and_never_touch_this_computer(tmp_pa
             "say_2": "Ours sorts itself.", "picture_2": "A tidy desk at dawn.",
         }  # fmt: skip
 
-    async def tour(text, folder, log):
-        toured.append(text)
+    async def tour(text, folder, log, **how):
+        toured.append(how)
 
     async def read_here(text):
         read_as.append("signed in")
@@ -72,7 +72,8 @@ def test_strangers_share_one_filming_budget_and_never_touch_this_computer(tmp_pa
     async def go():
         app = make_app(tmp_path, ask, runware, read=read_here, tour=tour)
         async with TestClient(TestServer(app)) as client:
-            said = {"text": "Film https://example.com for me", "product": True}
+            # A repo link: starting it would run a stranger's code here, so it is never filmed.
+            said = {"text": "Film https://github.com/acme/scout for me", "product": True}
             first = await (await client.post("/api/drafts", json=said, headers=OUTSIDE)).json()
             film = f"/api/drafts/{first['id']}/film"
             ok = await client.post(film, json={"look": "hd"}, headers=OUTSIDE)

@@ -43,6 +43,7 @@ RUNWARE = web.AppKey("runware", maker.Runware)
 READ = web.AppKey("read", object)
 TOUR = web.AppKey("tour", object)
 STATUS = web.AppKey("status", list)
+CAMERA = web.AppKey("camera", asyncio.Lock)
 BUSY = web.AppKey("busy", set)
 
 
@@ -366,16 +367,22 @@ async def tell(request: web.Request) -> web.Response:
     read = repo.with_repo if visitor else request.app[READ]
     if visitor:
         public.book_write(request.app[ROOT])
-        barred, body["product"] = (
-            bool(body.get("product")) and "id" not in request.match_info,
-            False,
-        )
+        # A stranger's product is filmed only from a public web address, never by starting a repo.
+        wanted = body.get("product", True) and "id" not in request.match_info
+        body["product"] = bool(wanted and repo.site_in(text))
+        barred = bool(wanted) and not body["product"]
     with Draft(request, new="id" not in request.match_info) as draft:
         try:
             recording, problem = None, ""
             if body.get("product") and not draft.data["scenes"]:
                 try:
-                    recording = await request.app[TOUR](text, draft.path, status.append)
+                    # A longer video needs a longer look around the product.
+                    how = {"clicks": 8 if seconds > 90 else 6} if (seconds or 0) > 45 else {}
+                    if visitor:
+                        how["public_only"] = True
+                    log = (lambda _: None) if visitor else status.append
+                    async with request.app[CAMERA]:  # one recording at a time: Chrome is heavy
+                        recording = await request.app[TOUR](text, draft.path, log, **how)
                 except Exception as error:  # the video still gets made, with drawn scenes
                     if type(error).__name__ != "TourError":
                         logger.exception("recording the product failed")
@@ -554,6 +561,7 @@ def make_app(
     app[READ] = read
     app[TOUR] = tour
     app[STATUS] = []
+    app[CAMERA] = asyncio.Lock()
     app.add_routes([
         web.get("/", page),
         web.post("/api/projects", create),

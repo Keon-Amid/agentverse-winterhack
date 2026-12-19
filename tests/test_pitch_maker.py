@@ -489,6 +489,11 @@ def test_scenes_about_how_it_works_show_the_real_product_recording(tmp_path):
         draft["scenes"], [None, 1, 1], {"steps": [{}, {"at": 6.0}], "seconds": 20}
     )
     assert cuts == [None, 6.0, 9.0]  # the second scene carries on where the first stopped
+    four = [{"seconds": 5}] * 4
+    rolling = maker.product_cuts(
+        four, [None, 0, None, 1], {"steps": [{"at": 0.0}, {"at": 12.0}], "seconds": 20}
+    )
+    assert rolling == [None, 0.0, 5.0, 12.0]  # the scene in between keeps the recording rolling
 
     # The model answers the "where to show it" question with nothing: the words decide instead.
     nothing = {f"show_{n}": "" for n in range(1, 7)}
@@ -532,3 +537,34 @@ def test_strangers_on_the_public_link_cannot_fill_the_disk_or_watch_the_owners_p
     uploads, seen, own = asyncio.run(go())
     assert uploads == (413, 200) and seen == {"doing": ""}
     assert own == {"doing": "Getting github.com/keon/secret-project…"}
+
+
+def test_a_stranger_gets_real_footage_only_from_a_public_web_address(tmp_path):
+    from agents.pitch import repo
+
+    calls = []
+
+    async def tour(text, folder, log, **how):
+        calls.append(how)
+
+    outside = {"Cf-Connecting-Ip": "203.0.113.7"}
+    texts = ["See https://github.com/acme/scout", "Try it at https://scout.example.com/app."]
+
+    async def go():
+        async def ask(brief, data, schema):
+            return scenes(ONE, TWO)
+
+        async def unread(text, **_):
+            return text
+
+        app = make_app(tmp_path, ask, FakeRunware(), read=unread, tour=tour)
+        async with TestClient(TestServer(app)) as client:
+            for text in texts:
+                reply = await client.post("/api/drafts", json={"text": text}, headers=outside)
+                assert reply.status == 200
+
+    asyncio.run(go())
+    assert calls == [{"public_only": True}]  # the repo link alone never reaches the recorder
+    assert (
+        repo.site_in(texts[0]) is None and repo.site_in(texts[1]) == "https://scout.example.com/app"
+    )

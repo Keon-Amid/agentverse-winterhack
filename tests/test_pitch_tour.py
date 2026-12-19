@@ -165,3 +165,18 @@ def test_an_error_page_is_not_filmed(site, tmp_path):
     with pytest.raises(tour.TourError, match=r"error page \(404\)"):
         asyncio.run(go())
     assert not list((tmp_path / "videos").glob("*")) if (tmp_path / "videos").exists() else True
+
+
+def test_a_strangers_page_may_only_be_on_the_open_internet(tmp_path):
+    """Strangers must never get Chrome to open something on this machine or its network."""
+
+    async def go():
+        local = [await tour.is_public(url) for url in (
+            "http://127.0.0.1:8010/make", "http://localhost:8010", "http://192.168.1.1/",
+            "http://169.254.169.254/latest/meta-data", "file:///etc/passwd", "http://[::1]:8010/",
+        )]  # fmt: skip
+        with pytest.raises(tour.TourError, match="public on the internet"):
+            await tour.record("http://127.0.0.1:8010/make", tmp_path, public_only=True)
+        return local
+
+    assert asyncio.run(go()) == [False] * 6

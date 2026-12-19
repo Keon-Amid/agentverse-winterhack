@@ -7,6 +7,7 @@ over its DevTools websocket, so nothing new has to be installed.
 
 import asyncio
 import base64
+import ipaddress
 import json
 import os
 import re
@@ -800,11 +801,62 @@ async def _assemble(frames: list[tuple[float, Path]], seconds: float, video: Pat
         return round(seconds, 2)
 
 
-async def record(url: str, folder: Path, most_clicks: int = 4, log: Log = _quiet) -> dict:
+async def is_public(url: str) -> bool:
+    """True for an http(s) address whose host is on the open internet, not on this machine or network."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return False
+    try:
+        found = await asyncio.get_running_loop().getaddrinfo(parts.hostname, None)
+        return bool(found) and all(ipaddress.ip_address(one[4][0]).is_global for one in found)
+    except (OSError, ValueError):
+        return False
+
+
+class _PublicOnly:
+    """Checks every request Chrome makes for a stranger's page.
+
+    A stranger's page must not reach this machine or its network, and must not leave the site it
+    started on: the tour clicks buttons, and a button on one of our own pages could start work.
+    """
+
+    def __init__(self, chrome: "_Chrome", url: str):
+        self.chrome = chrome
+        self.home = urlsplit(url).hostname
+        self.jobs: set[asyncio.Task] = set()
+
+    def paused(self, event: dict) -> None:
+        job = asyncio.ensure_future(self.decide(event))
+        self.jobs.add(job)
+        job.add_done_callback(self.jobs.discard)
+
+    async def decide(self, event: dict) -> None:
+        url = event.get("request", {}).get("url", "")
+        inline = url.startswith(("data:", "blob:"))
+        page = event.get("resourceType") == "Document"
+        allowed = inline or (
+            await is_public(url) and (not page or urlsplit(url).hostname == self.home)
+        )
+        if allowed:
+            self.chrome.post("Fetch.continueRequest", requestId=event["requestId"])
+        else:
+            self.chrome.post(
+                "Fetch.failRequest", requestId=event["requestId"], errorReason="BlockedByClient"
+            )
+
+
+async def record(
+    url: str, folder: Path, most_clicks: int = 4, log: Log = _quiet, public_only: bool = False
+) -> dict:
     """Open `url` in headless Chrome at 1280x704, record the screen while touring the page, and return
-    {"video": "own-<12 hex>.mp4" (saved in `folder`), "seconds", "title", "text", "steps": [{"at", "did", "text"}]}."""
+    {"video": "own-<12 hex>.mp4" (saved in `folder`), "seconds", "title", "text", "steps": [{"at", "did", "text"}]}.
+
+    `public_only` is for a page a stranger asked for: nothing on this machine or network is opened.
+    """
     folder = Path(folder)
     cannot = TourError(f"I couldn't open {url} in Chrome.")
+    if public_only and not await is_public(url):
+        raise TourError("I can only film a page that is public on the internet.")
     if not chrome_path():
         raise cannot
     pictures = Path(tempfile.mkdtemp(prefix="pitch-tour-frames-"))
@@ -818,6 +870,10 @@ async def record(url: str, folder: Path, most_clicks: int = 4, log: Log = _quiet
             film = _Recording(chrome, pictures)
             chrome.on["Page.screencastFrame"] = film.frame
             try:
+                if public_only:
+                    guard = _PublicOnly(chrome, url)
+                    chrome.on["Fetch.requestPaused"] = guard.paused
+                    await chrome.send("Fetch.enable", patterns=[{"urlPattern": "*"}])
                 await _open(chrome, url)
                 log("Recording the screen…")
                 await chrome.send(

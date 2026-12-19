@@ -253,8 +253,8 @@ $('fresh').onclick = () => { location.hash = ''; location.reload() }
 const begun = new URLSearchParams(location.search).get('start')
 if (begun && location.hash.length < 2) api('/api/starts/' + encodeURIComponent(begun))
   .then(start => { $('text').value = start.text; $('text').focus() }, error => tell(error.message, true))
-// The real product can only be filmed on the computer Pitch Crew runs on.
-if (!['127.0.0.1', 'localhost'].includes(location.hostname)) { $('product').firstElementChild.checked = false; $('product').style.display = 'none' }
+// A repo is only started on the computer Pitch Crew runs on. Everyone else gives a public web address.
+if (!['127.0.0.1', 'localhost'].includes(location.hostname)) $('product').lastElementChild.textContent = 'Film the real product. Put its public web address in your message and Pitch Crew opens it and records the screen.'
 if (location.hash.length > 1) work('Opening your draft…', () => api('/api/drafts/' + location.hash.slice(1)))
 </script>
 </body>

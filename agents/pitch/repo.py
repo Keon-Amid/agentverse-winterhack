@@ -68,14 +68,29 @@ def clone(url: str, folder: str) -> None:
     )
 
 
-async def film_product(text: str, folder: Path, log) -> dict | None:
+def site_in(text: str) -> str | None:
+    """The first web address in the message that isn't a GitHub repo."""
+    for found in SITE.finditer(text):
+        url = found[0].rstrip(".,;")
+        if not LINK.search(url):
+            return url
+    return None
+
+
+async def film_product(
+    text: str, folder: Path, log, clicks: int = 4, public_only: bool = False
+) -> dict | None:
     """Record the real product named in the message: a GitHub repo to start, or a page to open.
 
     Starting a repo runs its code on this computer, so only the page on this computer may call
-    this, never the chat agent. None if the message names nothing we can open.
+    this for a repo. `public_only` is for strangers: their repos are never started, and only a
+    page on the open internet is opened. None if the message names nothing we can open.
     """
     from agents.pitch import tour  # Chrome and npm are only needed when this is used
 
+    if public_only:
+        site = site_in(text)
+        return await tour.record(site, folder, clicks, log, public_only=True) if site else None
     if link := LINK.search(text):
         name = f"{link[1]}/{link[2].removesuffix('.git').rstrip('.')}"
         with TemporaryDirectory() as checkout:
@@ -84,9 +99,10 @@ async def film_product(text: str, folder: Path, log) -> dict | None:
                 await asyncio.to_thread(clone, f"https://github.com/{name}", checkout)
             except (OSError, subprocess.SubprocessError) as error:
                 raise tour.TourError(f"I couldn't get github.com/{name}.") from error
-            return await tour.film_repo(Path(checkout), folder, log=log)
-    if site := SITE.search(text):
-        return await tour.record(site[0].rstrip(".,;"), folder, log=log)
+            async with tour.running(Path(checkout), log=log) as url:
+                return await tour.record(url, folder, clicks, log) if url else None
+    if site := site_in(text):
+        return await tour.record(site, folder, clicks, log)
     return None
 
 

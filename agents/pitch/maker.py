@@ -272,16 +272,24 @@ def product_cuts(
 
     Scenes in a row on the same step carry on where the last one stopped instead of replaying it.
     """
-    starts, last_step, used = [], None, 0.0
-    for scene, step in zip(scenes, picks, strict=True):
+    picked = [n for n, step in enumerate(picks) if step is not None]
+    starts: list[float | None] = []
+    last_step, used, cursor = None, 0.0, 0.0  # cursor: where the recording was when we last left it
+    for n, (scene, step) in enumerate(zip(scenes, picks, strict=True)):
         if step is None:
-            starts.append(None)
+            # Between two product scenes, keep the recording rolling instead of cutting away to a
+            # drawn picture and back, for as long as there is recording left.
+            inside = bool(picked) and picked[0] < n < picked[-1]
+            rolling = inside and starts[-1] is not None and cursor < recording["seconds"] - 2
+            starts.append(cursor if rolling else None)
+            cursor += scene["seconds"] if rolling else 0
             last_step = None
             continue
         used = used if step == last_step else 0.0
-        at = recording["steps"][step]["at"] + used
-        starts.append(max(0.0, min(at, recording["seconds"] - 1)))
+        at = max(0.0, min(recording["steps"][step]["at"] + used, recording["seconds"] - 1))
+        starts.append(at)
         used += scene["seconds"]
+        cursor = at + scene["seconds"]
         last_step = step
     return starts
 
