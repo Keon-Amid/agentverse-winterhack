@@ -8,7 +8,7 @@ Write real names, prices, and addresses only after they are on screen or in a fi
 
 - [ ] Benchmark, Scout, and Pitch Crew are registered on Agentverse, mailbox connected, and findable on ASI:One.
 - [ ] Each listing is on the [marketplace](https://hackathons.crewbasecollective.com/marketplace): name, description, type, price. Put the test prompt, the agent address, and how to connect in the description.
-- [ ] Prices: Benchmark 10 credits (alistair), Scout free (edan, copy in [listing-scout.md](listing-scout.md)), Pitch Crew 15 credits (keon).
+- [ ] Prices: Benchmark 10 credits (alistair), Scout free (edan, copy in [listing-scout.md](listing-scout.md)), Pitch Crew 50 credits (keon).
 - [ ] Agent addresses go in the table in the repo README. Leave a cell blank until that agent has printed its address.
 
 ## 14:00–15:00 · Buy three creations

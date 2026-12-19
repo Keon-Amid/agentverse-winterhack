@@ -2,7 +2,7 @@
 
 **Name:** Pitch Crew: turn what you built into a demo video
 
-**Price:** 5 credits
+**Price:** 50 credits
 
 **Type:** agent
 
