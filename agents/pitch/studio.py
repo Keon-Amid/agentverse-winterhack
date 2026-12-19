@@ -394,6 +394,7 @@ async def tell(request: web.Request) -> web.Response:
                     " I couldn't read that GitHub repo, so I wrote this from your message alone."
                 )
             if recording:
+                draft.data["recording"] = recording  # kept, so it never has to be recorded twice
                 status.append("Choosing where to show the real product…")
                 shown = await draft.show_product(scenes, recording, request.app[ASK])
                 note += (

@@ -490,6 +490,18 @@ def test_scenes_about_how_it_works_show_the_real_product_recording(tmp_path):
     )
     assert cuts == [None, 6.0, 9.0]  # the second scene carries on where the first stopped
 
+    # The model answers the "where to show it" question with nothing: the words decide instead.
+    nothing = {f"show_{n}": "" for n in range(1, 7)}
+    sealed = ("Run a sweep and three secrets are sealed.", "A vault closes.")
+    (draft, _, _), _, _ = asyncio.run(go(tour, [scenes(ONE, TWO, sealed), nothing]))
+    assert [s["product"] for s in draft["scenes"]] == [False, True, True]
+    lines = [{"say": say} for say in (ONE[0], TWO[0], sealed[0])]
+    shown = [
+        {"did": "Opened the page", "text": "x"},
+        {"did": "Clicked", "text": "3 secrets sealed"},
+    ]
+    assert maker.by_words(lines, {"steps": shown}) == [None, 0, 1]
+
     (draft, _, _), runware, _ = asyncio.run(go(broken, [scenes(ONE, TWO)]))
     assert "couldn't film the real product" in draft["chat"][-1]["text"]
     assert not any(s["product"] for s in draft["scenes"]) and len(runware.drawn) == 2

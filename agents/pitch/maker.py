@@ -226,9 +226,43 @@ async def place_product(scenes: list[dict], recording: dict, ask: AskModel) -> l
         return picks
 
     parts = await asyncio.gather(
-        *(part(n + 1, min(len(scenes), n + CHUNK)) for n in range(0, len(scenes), CHUNK))
+        *(part(n + 1, min(len(scenes), n + CHUNK)) for n in range(0, len(scenes), CHUNK)),
+        return_exceptions=True,
     )
-    return [pick for picks in parts for pick in picks]
+    picks = [
+        pick
+        for n, picked in enumerate(parts)
+        for pick in (
+            [None] * len(scenes[n * CHUNK : (n + 1) * CHUNK])
+            if isinstance(picked, BaseException)
+            else picked
+        )
+    ]
+    # The model sometimes answers with nothing. The recording was made to be shown, so fall back
+    # to matching words.
+    return picks if any(pick is not None for pick in picks) else by_words(scenes, recording)
+
+
+def by_words(scenes: list[dict], recording: dict) -> list[int | None]:
+    """Give each step of the recording to the later scene that shares the most words with it.
+
+    The first scene stays drawn: it sets up the problem before the product appears.
+    """
+
+    def words(text: str) -> set[str]:
+        return {word for word in re.findall(r"[a-z0-9]{4,}", text.lower())}
+
+    picks: list[int | None] = [None] * len(scenes)
+    scene = 1
+    for step, shown in enumerate(recording["steps"]):
+        if scene >= len(scenes):
+            break
+        seen = words(f"{shown['did']} {shown['text']}")
+        ahead = range(scene, len(scenes))
+        best = max(ahead, key=lambda n: (len(seen & words(scenes[n]["say"])), -n))
+        picks[best] = step
+        scene = best + 1
+    return picks
 
 
 def product_cuts(
