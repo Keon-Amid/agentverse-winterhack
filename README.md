@@ -29,7 +29,8 @@ Then `what about 10?` and it re-plans. Then:
 try the redactor with: Call 412-555-0147 or write to study.desk81@example.com before Friday.
 ```
 
-Scout runs an agent we bought from another builder and shows its real answer.
+Scout runs an agent we bought from another builder and shows its real answer. Then `test them`: Scout asks
+Benchmark to test its picks, agent to agent, and the verdicts come back into the same chat.
 
 ## One buying flow
 
@@ -37,7 +38,8 @@ Scout runs an agent we bought from another builder and shows its real answer.
 flowchart LR
     buyer([Team with credits]) --> scout[Scout]
     market[(Live marketplace)] --> scout
-    bench[Benchmark] -->|passing verdict| scout
+    scout -->|test them| bench[Benchmark]
+    bench -->|verdicts| scout
     scout -->|shopping list| buyer
     scout -->|runs| bought([Bought agents])
     buyer -->|repo| pitch[Pitch Crew]

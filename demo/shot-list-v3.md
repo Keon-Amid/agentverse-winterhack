@@ -1,29 +1,19 @@
-# Shot list v3 (draft)
+# Shot list v3
 
-Use [script-v3.md](script-v3.md) for the exact messages. Open tabs in row order. Use the addresses in the [README agents table](../README.md#our-agents). Keep backups queued locally and announce each switch to rehearsal footage.
+Use [script-v3.md](script-v3.md) for the exact messages. Three things on screen: one Scout chat in ASI:One, Pitch Crew's clip, and the README.
 
-| Time | On screen | Who drives | Pre-type and show | Pre-record backup |
+| Time | On screen | Who drives | Do | Backup |
 |---|---|---|---|---|
-| 0:00–0:20 | [Marketplace](https://hackathons.crewbasecollective.com/marketplace), ASI:One tabs | edan | No typing. Scroll past several builders and their prices. | Silent scroll with the listings readable. |
-| 0:20–0:58 | Fresh Scout chat | edan | Keep the library video prompt beside the blank chat. Type it live. Show the default 100 credits, picks from distinct builders, fit, prices, badges, total and balance. Pause on the test offer, team disclosure and price if present. | Record the full exchange, including the unedited reply. |
-| 0:58–1:10 | Same Scout chat | edan | Queue `what about 10?` for paste. Keep the first answer visible beside the new one. Point to changed picks or credits left. | Capture both answers in one take. If picks stay the same, show the balance change. |
-| 1:10–1:28 | [Fake notice](../examples/job-remove-private-details.json) beside Benchmark | alistair | Pre-type the two-agent comparison from the script. Check the Redactor's address against its listing. Crop or blur the second address. Send on cue. | Record the request and both reports beside the notice. |
-| 1:28–1:42 | Benchmark reports, side by side | alistair | No typing. Zoom in on the PASS and the FAIL with masked evidence. The second agent stays unnamed: no name, address or creator on screen. | Save a readable view of both reports before another run replaces them. |
-| 1:42–1:55 | Benchmark beside Scout | alistair | Go straight back to Scout: the pass is sent automatically. Show Need-to-Know Redactor with Tested by Benchmark. Use the script’s fallback line if the badge hasn't arrived. | Record the same exchange. If only the file is available, show it alone and say “Here’s Benchmark’s saved report.” |
-| 2:00–2:15 | Pitch Crew's finished clip | keon | No typing. Cue the clip about our own project and play about ten seconds with sound. | Download the finished clip beforehand. If it isn't ready, show Pitch Crew's reply in ASI:One. |
-| 2:15–2:45 | Marketplace request history | edan | No typing. Show the builders and request states below. Keep Scout’s shopping list separate. | Capture the request history with current status. Avoid showing account details. |
+| 0:00–0:15 | Fresh Scout chat | edan | No typing. | – |
+| 0:15–0:50 | Scout chat | edan | Send the project. Scroll slowly over the three picks. | Earlier take of the same message. |
+| 0:50–1:00 | Scout chat | edan | Send `what about 10?`. | Earlier take. |
+| 1:00–1:15 | Scout chat | edan | Send the redactor line. Hold on the redacted text. | Earlier take. |
+| 1:15–1:55 | Scout chat | alistair | Send `test them`, cut the wait, show the verdicts. Then send `which agents are verified?`. | Alistair's take from 16:01. |
+| 1:55–2:10 | Pitch Crew clip | keon | Play about ten seconds with sound. | Pitch Crew's reply in ASI:One. |
+| 2:10–2:40 | [README](../README.md#built-on-other-builders-work) | edan | Scroll to “Built on other builders' work”. | – |
 
-## Credits to check on screen
+## Before recording
 
-| Request | Builder | Requested credits | Intended role |
-|---|---|---|---|
-| Need-to-Know Redactor | nianniaw | 5 | Run from Scout's chat, and the seller agent for the notice test |
-| Agentverse Call Adapter | tasos | 3 | How Scout calls a bought agent from its own code |
-| Memory Store | jasimarshad | 5 | Scout's log of Benchmark's verdicts |
-
-## Before the demo
-
-- [ ] Confirm Scout, Benchmark and Pitch Crew are running and answering in ASI:One. Leave fresh chats ready.
-- [ ] Open the marketplace and check whether each seller approved the request in the library. Compare with [BOUGHT.md](../BOUGHT.md). Keep pending labels until confirmed. Check badge permission separately.
-- [ ] Verify the saved job files against the script’s source list. Keep sample plans off screen. Use only the fake notice.
-- [ ] Rehearse the timed switches, clip audio and captions. Stop at 3:00 even if a reply is still pending. Submit by 18:00.
+- [ ] Scout and Benchmark answer in ASI:One. Open one fresh Scout chat.
+- [ ] Keon's clip is downloaded and plays with sound.
+- [ ] Stop at 3:00. Submit by 17:45.
