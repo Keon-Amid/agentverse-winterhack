@@ -133,7 +133,7 @@ div.frame { border: 1px dashed var(--line) }
     <form id="ask" class="composer">
       <textarea id="text" maxlength="4000" aria-label="Your message" placeholder="What does it do, who is it for, and why should they care?"></textarea>
       <label id="product"><input type="checkbox" name="product" checked><span>Film the real product. With a GitHub link, this starts the project on this Mac and records the screen.</span></label>
-      <label id="ai"><input type="checkbox" name="ai"><span>Add AI-generated footage where there is no real footage. Without it, those scenes are title cards. AI footage costs about $0.04 a second.</span></label>
+      <label id="ai"><input type="checkbox" name="ai" checked><span>Animate the headline scenes with Runware: your words over a moving background, about $0.04 a second. Without it they are plain title cards, which are free.</span></label>
       <div class="row">
         <fieldset id="length">
           <legend>How long should it be?</legend>
@@ -205,7 +205,7 @@ function scene(s, index, start) {
     file.onchange = () => file.files[0] && work('Adding your recording…', () => api(`${path}?name=${encodeURIComponent(file.files[0].name)}`, { method: 'PUT', body: file.files[0] }))
     swap = make('label', { className: 'swap', title: 'A recording longer than this scene carries on into the next scenes.' }, 'Use my own recording', file)
   }
-  const meta = make('div', { className: 'meta' }, make('span', { textContent: `Scene ${index + 1}${s.product ? ', the real product' : s.own ? ', your recording' : s.card ? ', title card' : ''}` }),
+  const meta = make('div', { className: 'meta' }, make('span', { textContent: `Scene ${index + 1}${s.product ? ', the real product' : s.own ? ', your recording' : s.card ? ', headline' : ''}` }),
     make('span', { textContent: `${clock(start)} to ${clock(start + s.seconds)}` }))
   return make('li', {}, frame, meta, make('p', { className: 'say', textContent: s.say }), swap)
 }
@@ -245,11 +245,14 @@ $('ask').onsubmit = async event => {
   const text = $('text').value.trim() || (longer ? `Make it about ${spoken(seconds)} long.` : '')
   if (!text) return tell(draft ? 'Say what should change, or pick a new length.' : 'Tell us what you built first.', true)
   const wait = !draft || longer ? `Writing and drawing a ${spoken(seconds)} video. This takes ${seconds > 60 ? 'a few minutes' : 'about a minute'}…` : 'Making that change…'
-  if (await work(wait, () => post(draft ? `/api/drafts/${draft.id}/chat` : '/api/drafts', { text, seconds, product: $('product').firstElementChild.checked, ai: $('ai').firstElementChild.checked }))) $('text').value = ''
+  if (await work(wait, () => post(draft ? `/api/drafts/${draft.id}/chat` : '/api/drafts', { text, seconds, product: $('product').firstElementChild.checked, style: $('ai').firstElementChild.checked ? 'motion' : 'cards' }))) $('text').value = ''
 }
 $('text').addEventListener('keydown', event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) $('ask').requestSubmit() })
 $('draw').onclick = () => work('Drawing your scenes…', () => post(`/api/drafts/${draft.id}/draw`))
-$('shoot').onclick = () => work(`Filming ${draft.scenes.length} scenes. Keep this page open…`, () => post(`/api/drafts/${draft.id}/film`))
+$('shoot').onclick = async () => {
+  // The voice-over is the next step, so go straight to the booth when the video is ready.
+  if (await work(`Putting ${draft.scenes.length} scenes together. Keep this page open…`, () => post(`/api/drafts/${draft.id}/film`)) && draft.film) location.href = '/#' + draft.film
+}
 $('fresh').onclick = () => { location.hash = ''; location.reload() }
 // Coming from the chat: open with what they told Pitch Crew there already filled in.
 const begun = new URLSearchParams(location.search).get('start')

@@ -44,7 +44,10 @@ READ = web.AppKey("read", object)
 TOUR = web.AppKey("tour", object)
 TALK = web.AppKey("talk", object)
 CARDS = web.AppKey("cards", object)
-AI_FOOTAGE = web.AppKey("ai_footage", bool)
+STYLE = web.AppKey("style", str)
+# What a scene without real footage looks like: an AI-drawn scene, a title card, or the headline
+# over a moving background that Runware films.
+STYLES = ("scenes", "cards", "motion")
 STATUS = web.AppKey("status", list)
 CAMERA = web.AppKey("camera", asyncio.Lock)
 BUSY = web.AppKey("busy", set)
@@ -245,11 +248,18 @@ class Draft:
             self.path.mkdir(parents=True)
             self.data = {"chat": [], "scenes": [], "spent": 0.0, "film": None}
             self.data["look"] = maker.DEFAULT_LOOK
-            self.data["ai"] = request.app[AI_FOOTAGE]
+            self.data["style"] = request.app[STYLE]
             self._cards = request.app[CARDS]
         elif re.fullmatch(r"[0-9a-f]{12}", name) and (self.path / "draft.json").is_file():
             self._cards = request.app[CARDS]
             self.data = json.loads((self.path / "draft.json").read_text())
+            # Drafts from before headlines could move: draw their cards again, in two layers.
+            if "style" not in self.data:
+                self.data["style"] = "cards" if self.data.get("ai") is False else "scenes"
+            for scene in self.data["scenes"]:
+                if scene.get("card") and "layers" not in scene:
+                    scene.pop("card")
+                    scene.pop("still", None)
         else:
             raise web.HTTPNotFound(text="That draft doesn't exist.")
 
@@ -276,7 +286,7 @@ class Draft:
                 "say": scene["say"], "picture": scene["picture"], "seconds": scene["seconds"],
                 "own": "own" in scene,
                 "product": bool(scene.get("product")) and "own" in scene,
-                "card": bool(scene.get("card")) and "own" not in scene,
+                "card": bool(scene.get("card") or scene.get("backdrop")) and "own" not in scene,
                 "still": f"{base}/{scene['still']}" if "still" in scene else None,
                 "clip": f"{base}/{maker.clip_name(scene, self.look)}" if ready else None,
             })  # fmt: skip
@@ -315,17 +325,39 @@ class Draft:
             scenes[n]["still"] = name
 
         blank = [n for n, s in enumerate(scenes) if "still" not in s and "own" not in s]
-        if blank and not self.data.get("ai", True):
-            # No AI footage: scenes without real footage become title cards, for free.
+        style = self.data.get("style", "scenes")
+        if blank and style in ("cards", "motion"):
+            # Scenes without real footage get the project's own words on screen: a title card, or
+            # (motion) the headline over a moving background that Runware films.
             try:
-                pages = []
+                name, count, pages, made = self.data.get("name", ""), len(scenes), [], {}
                 for n in blank:
-                    name = f"still-{secrets.token_hex(6)}.png"
-                    page = cards.card(scenes[n], self.data.get("name", ""), n + 1, len(scenes))
-                    pages.append((page, self.path / name, n))
-                await self._cards([(page, out) for page, out, _ in pages])
-                for _, out, n in pages:
-                    scenes[n].update(still=out.name, card=True)
+                    key = secrets.token_hex(6)
+                    made[n] = key
+                    for layer in ("all", "base", "head"):
+                        page = cards.card(scenes[n], name, n + 1, count, layer)
+                        pages.append((page, self.path / f"still-{key}-{layer}.png"))
+                await self._cards(pages)
+
+                async def backdrop(n: int) -> None:
+                    key, about = made[n], scenes[n].get("title") or scenes[n]["say"]
+                    plate = self.path / f"still-{key}-plate.jpg"
+                    cost = await runware.still(maker.BACKDROP.format(about=about), plate)
+                    self.data["spent"] += cost
+                    head = self.path / f"still-{key}-head.png"
+                    await cards.preview(plate, head, self.path / f"still-{key}.jpg")
+                    scenes[n].update(
+                        still=f"still-{key}.jpg", backdrop=True, layers=[plate.name, head.name]
+                    )
+
+                if style == "motion":
+                    await self._all(backdrop(n) for n in blank)
+                else:
+                    for n in blank:
+                        key = made[n]
+                        (self.path / f"still-{key}-all.png").rename(self.path / f"still-{key}.png")
+                        layers = [f"still-{key}-base.png", f"still-{key}-head.png"]
+                        scenes[n].update(still=f"still-{key}.png", card=True, layers=layers)
                 self.save()
                 return
             except Exception:  # no Chrome here: fall back to drawn pictures
@@ -349,9 +381,22 @@ class Draft:
 
     async def film(self, runware: maker.Runware) -> None:
         async def one(scene: dict) -> None:
+            out = self.path / maker.clip_name(scene, self.look)
             if scene.get("card"):
-                out = self.path / maker.clip_name(scene, self.look)
-                await cards.clip(self.path / scene["still"], scene["seconds"], out)
+                base, head = (self.path / layer for layer in scene["layers"])
+                await cards.clip(base, head, scene["seconds"], out)
+                return
+            if scene.get("backdrop"):
+                plate, head = (self.path / layer for layer in scene["layers"])
+                raw = out.with_name(f"raw-{out.name}")
+                about = scene.get("title") or scene["say"]
+                extra = () if self.look == maker.DEFAULT_LOOK else (self.look,)
+                cost = await runware.film(
+                    maker.BACKDROP.format(about=about), plate, scene["seconds"], raw, *extra
+                )
+                self.data["spent"] += cost
+                await cards.over(raw, head, scene["seconds"], out)
+                raw.unlink(missing_ok=True)
                 return
             extra = () if self.look == maker.DEFAULT_LOOK else (self.look,)
             cost = await runware.film(
@@ -407,8 +452,8 @@ async def tell(request: web.Request) -> web.Response:
         barred = bool(wanted) and not body["product"]
     with Draft(request, new="id" not in request.match_info) as draft:
         try:
-            if isinstance(body.get("ai"), bool) and not draft.data["scenes"]:
-                draft.data["ai"] = body["ai"]
+            if body.get("style") in STYLES and not draft.data["scenes"]:
+                draft.data["style"] = body["style"]
             recording, problem = None, ""
             if body.get("product") and not draft.data["scenes"]:
                 try:
@@ -630,10 +675,10 @@ def make_app(
     read=READ_HERE,
     tour=repo.film_product,
     talk=None,
-    ai_footage: bool = True,
+    style: str = "scenes",
     draw_cards=cards.draw,
 ) -> web.Application:
-    """`ai_footage` False makes title cards instead of AI-drawn scenes unless a draft asks for AI."""
+    """`style` is what a scene without real footage looks like unless a draft says otherwise."""
     app = web.Application(client_max_size=MAX_UPLOAD, middlewares=[plain_errors])
     app[ROOT] = root
     app[ASK] = ask
@@ -642,7 +687,7 @@ def make_app(
     app[READ] = read
     app[TOUR] = tour
     app[TALK] = talk or film_agents
-    app[AI_FOOTAGE] = ai_footage
+    app[STYLE] = style
     app[CARDS] = draw_cards
     app[STATUS] = []
     app[CAMERA] = asyncio.Lock()
@@ -672,6 +717,6 @@ def make_app(
 
 if __name__ == "__main__":
     load_dotenv()
-    # Keon's rule: a video shows the real project, not invented people and robots. AI footage is
-    # only used when someone ticks the box for it.
-    web.run_app(make_app(ai_footage=False), host="127.0.0.1", port=PORT)
+    # Keon's rule: a video shows the real project, not invented people and robots. Scenes without
+    # real footage are the project's own headline, animated over a background Runware films.
+    web.run_app(make_app(style="motion"), host="127.0.0.1", port=PORT)

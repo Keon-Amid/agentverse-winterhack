@@ -55,6 +55,14 @@ SAME_PEOPLE = (
     "A new photograph in a completely different place. Keep only the people and characters from "
     "the reference image: same faces, hair and clothes. New scene: "
 )
+# What Runware films behind a headline. The words on top say what the scene is about, so the
+# picture only has to move well. Never people or robots: Keon called those unrelated slop.
+BACKDROP = (
+    "Abstract motion-design background for a software product video about {about}. Dark graphite "
+    "and deep blue, soft volumetric light, slow flowing lines and drifting particles, shallow depth "
+    "of field, smooth slow camera drift. No people, no faces, no hands, no robots, no characters, "
+    "no text, no letters, no logos, no screens, no user interface."
+)
 SHARED_WORDS = 40  # this many characters of the same description means the same character
 # A page of scenes takes ASI:One longer than a verdict, so Pitch Crew waits longer for it.
 ask_patiently = partial(ask_asi_one, timeout=90)
@@ -135,11 +143,13 @@ async def write_scenes(
             say, picture = (" ".join(answer[f"{part}_{n}"].split()) for part in ("say", "picture"))
             if say and picture:
                 old = before.get(picture, {})
-                kept = {k: v for k, v in old.items() if k in ("still", "own", "product", "card")}
+                keep = ("still", "own", "product", "card", "layers", "backdrop")
+                kept = {k: v for k, v in old.items() if k in keep}
                 title = " ".join(str(answer.get(f"title_{n}", "")).split()).rstrip(".")
                 reworded = old.get("say") != say or old.get("title", "") != title
-                if reworded and kept.pop("card", None):
-                    kept.pop("still", None)  # the card shows the words, so it is drawn again
+                if reworded and (kept.pop("card", None) or kept.pop("backdrop", None)):
+                    kept.pop("still", None)
+                    kept.pop("layers", None)  # the card shows the words, so it is drawn again
                 kept["title"] = title
                 # An untouched scene keeps its length too, or its filmed clip couldn't be reused.
                 length = old["seconds"] if old.get("say") == say else seconds_for(say)
@@ -153,14 +163,19 @@ async def write_scenes(
         # Each request sees the whole script but rewrites only its own few scenes, all at once.
         script = [f"{n}. {s['say']}" for n, s in enumerate(scenes, 1)]
         parts = [scenes[n : n + CHUNK] for n in range(0, len(scenes), CHUNK)]
-        answers = await asyncio.gather(
-            *(
-                write(
-                    n * CHUNK + 1, n * CHUNK + len(part), {"current": plain(part), "script": script}
-                )
-                for n, part in enumerate(parts)
+        # "Change scene 16" must not reach the requests for other parts of the video: one of
+        # them once rewrote scenes 19 and 20 with scene 16's new words.
+        named = _scenes_named(chat[-1]["text"], len(scenes))
+
+        async def part(n: int, mine: list[dict]) -> tuple[list[dict], str]:
+            first = n * CHUNK + 1
+            if named and not any(first <= number < first + len(mine) for number in named):
+                return [dict(scene) for scene in mine], ""
+            return await write(
+                first, first + len(mine) - 1, {"current": plain(mine), "script": script}
             )
-        )
+
+        answers = await asyncio.gather(*(part(n, mine) for n, mine in enumerate(parts)))
         after = [scene for written, _ in answers for scene in written]
         note = answers[0][1] if len(parts) == 1 else _what_changed(scenes, after)
     else:
@@ -331,6 +346,14 @@ def _fill(scenes: list[dict], seconds: int) -> None:
         if not roomy:
             return
         min(roomy, key=lambda s: s["seconds"])["seconds"] += 1
+
+
+def _scenes_named(text: str, count: int) -> set[int]:
+    """The scene numbers a request names, like "scene 16" or "scenes 3 and 4"."""
+    named: set[int] = set()
+    for listed in re.findall(r"\bscenes?\s+((?:\d+\s*(?:,|and|&|or)?\s*)+)", text.lower()):
+        named |= {int(number) for number in re.findall(r"\d+", listed)}
+    return {number for number in named if 1 <= number <= count}
 
 
 def _what_changed(before: list[dict], after: list[dict]) -> str:

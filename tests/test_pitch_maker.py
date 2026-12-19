@@ -644,7 +644,7 @@ def test_without_ai_footage_scenes_are_title_cards_that_cost_nothing(tmp_path):
             return answers.pop(0)
 
         runware = FakeRunware()
-        app = make_app(tmp_path, ask, runware, ai_footage=False, draw_cards=draw_cards)
+        app = make_app(tmp_path, ask, runware, style="cards", draw_cards=draw_cards)
         async with TestClient(TestServer(app)) as client:
             draft = await (
                 await client.post("/api/drafts", json={"text": "# Inbox Zero\nx"})
@@ -657,7 +657,7 @@ def test_without_ai_footage_scenes_are_title_cards_that_cost_nothing(tmp_path):
     assert (
         "A messy inbox</h1>" in drawn[0] and "Inbox Zero" in drawn[0]
     )  # headline and project name
-    assert ONE[0] not in drawn[0] and TWO[0] in drawn[1]  # no headline: the line itself is the card
+    assert ONE[0] not in drawn[0] and TWO[0] in drawn[3]  # no headline: the line itself is the card
     assert runware.drawn == [] and runware.filmed == [] and filmed["spent"] == 0 and filmed["film"]
 
 
@@ -674,3 +674,15 @@ def test_one_long_recording_carries_on_through_the_next_scenes(tmp_path):
     draft, _, _ = drive(tmp_path, [three], steps)
     # 8 seconds over three 3-second scenes: all three are covered, the last one by 2 seconds
     assert [s["own"] for s in draft["scenes"]] == [True, True, True] and draft["price"] == 0
+
+
+def test_a_numbered_request_only_reaches_the_part_of_the_video_it_names():
+    """'Change scene 16' once rewrote scenes 19 and 20 too."""
+    ask, asked = long_writer()
+    chat = [{"from": "customer", "text": "A long story about our product."}]
+    made, _ = asyncio.run(maker.write_scenes(chat, [], ask, seconds=180))
+    del asked[:]
+    chat = [*chat, {"from": "customer", "text": "Change only scene 9. Make scene 9 funnier"}]
+    _, note = asyncio.run(maker.write_scenes(chat, made, ask))
+    assert [(first, last) for first, last, _ in asked] == [(7, 12)] and note == "I changed scene 9."
+    assert maker._scenes_named("fix scenes 3, 4 and 12 please, not 99", 24) == {3, 4, 12}

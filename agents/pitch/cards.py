@@ -29,18 +29,29 @@ h1 { margin: auto 0; max-width: 17ch; font-size: SIZEpx; line-height: 1.06; font
 </style><p class="name">NAME</p><h1>HEAD</h1>SUB<div class="where"><i></i></div>"""
 
 
-def card(scene: dict, name: str, number: int, count: int) -> str:
-    """The page for one card. Without a headline, the spoken line itself is the card."""
+def card(scene: dict, name: str, number: int, count: int, layer: str = "all") -> str:
+    """The page for one card. Without a headline, the spoken line itself is the card.
+
+    `layer` "base" leaves the headline out and "head" is only the headline on nothing, so the two
+    can move separately in the video.
+    """
     title = " ".join(scene.get("title", "").split())
     head = title or scene["say"]
     size = 92 if len(head) <= 28 else 72 if len(head) <= 60 else 52
-    return (
+    page = (
         CARD.replace("SIZE", str(size))
         .replace("PART", f"{100 * number / count:.1f}")
         .replace("NAME", html.escape(name))
         .replace("HEAD", html.escape(head))
         .replace("SUB", "")
     )
+    if layer == "base":
+        page += "<style>h1 { visibility: hidden }</style>"
+    if layer == "head":
+        page += (
+            "<style>body { background: transparent } .name, .where { visibility: hidden }</style>"
+        )
+    return page
 
 
 async def draw(pages: list[tuple[str, Path]]) -> None:
@@ -51,6 +62,9 @@ async def draw(pages: list[tuple[str, Path]]) -> None:
             "Emulation.setDeviceMetricsOverride",
             width=WIDTH, height=HEIGHT, deviceScaleFactor=2, mobile=False,
         )  # fmt: skip
+        # A page that sets no background comes out see-through, for the headline layer.
+        clear = {"r": 0, "g": 0, "b": 0, "a": 0}
+        await chrome.send("Emulation.setDefaultBackgroundColorOverride", color=clear)
         frame = (await chrome.send("Page.getFrameTree"))["frameTree"]["frame"]["id"]
         for page, out in pages:
             await chrome.send("Page.setDocumentContent", frameId=frame, html=page)
@@ -59,14 +73,46 @@ async def draw(pages: list[tuple[str, Path]]) -> None:
             out.write_bytes(base64.b64decode(shot["data"]))
 
 
-async def clip(picture: Path, seconds: int, out: Path) -> None:
-    """The card as a clip: a short fade in and a slow push-in, so it is never a frozen frame."""
+# The headline fades in and settles upward over the first second.
+HEADLINE = (
+    f"scale={WIDTH}:{HEIGHT}:flags=lanczos,format=rgba,fade=in:st=0.25:d=0.55:alpha=1[head];"
+    "[back][head]overlay=x=0:y='if(lt(t,0.95),30*pow(1-t/0.95,2),0)':format=auto,format=yuv420p[out]"
+)
+ENCODE = ("-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+          "-movflags", "+faststart")  # fmt: skip
+
+
+async def clip(base: Path, head: Path, seconds: int, out: Path) -> None:
+    """A title card as a clip: the background pushes in slowly and the headline animates on."""
     frames = seconds * 30
     await run(
-        "ffmpeg", "-nostdin", "-y", "-v", "error", "-loop", "1", "-i", str(picture),
-        "-vf",
-        f"zoompan=z='1+0.035*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-        f":d={frames}:s={WIDTH}x{HEIGHT}:fps=30,fade=in:0:9",
-        "-frames:v", str(frames), "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(out),
+        "ffmpeg", "-nostdin", "-y", "-v", "error", "-loop", "1", "-i", str(base),
+        "-loop", "1", "-framerate", "30", "-i", str(head), "-filter_complex",
+        f"[0:v]zoompan=z='1+0.035*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+        f":d={frames}:s={WIDTH}x{HEIGHT}:fps=30[back];[1:v]fps=30," + HEADLINE,
+        "-map", "[out]", "-frames:v", str(frames), *ENCODE, str(out),
+    )  # fmt: skip
+
+
+async def over(footage: Path, head: Path, seconds: int, out: Path) -> None:
+    """The headline animated over moving footage, which is dimmed so the words stay readable."""
+    frames = seconds * 30
+    await run(
+        "ffmpeg", "-nostdin", "-y", "-v", "error", "-stream_loop", "-1", "-i", str(footage),
+        "-loop", "1", "-framerate", "30", "-i", str(head), "-filter_complex",
+        f"[0:v]fps=30,scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,"
+        f"crop={WIDTH}:{HEIGHT},eq=brightness=-0.05:saturation=0.9[back];[1:v]fps=30," + HEADLINE,
+        "-map", "[out]", "-frames:v", str(frames), *ENCODE, str(out),
+    )  # fmt: skip
+
+
+async def preview(plate: Path, head: Path, out: Path) -> None:
+    """One picture of a backdrop scene, for the storyboard."""
+    await run(
+        "ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(plate), "-i", str(head),
+        "-filter_complex",
+        f"[0:v]scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase,crop={WIDTH}:{HEIGHT},"
+        f"eq=brightness=-0.05:saturation=0.9[back];[1:v]scale={WIDTH}:{HEIGHT}[head];"
+        "[back][head]overlay=0:0",
+        "-frames:v", "1", str(out),
     )  # fmt: skip
