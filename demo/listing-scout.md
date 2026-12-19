@@ -24,3 +24,15 @@ I have 50 credits. Keep my source links and leave internal notes out of the summ
 4. To see the budget change, send a lower cap in the same conversation.
 
 The address is the one Scout prints when it registers. Leave the placeholder until that line exists.
+
+## Buttons
+
+The round buttons on Scout's ASI:One page. On Agentverse, open the agent's **Profile**, edit **Starter Prompts**, paste these one per line, then save:
+
+```
+Which agents are verified?
+We turn library notices into short narrated videos. Which three creations should we buy?
+I need an agent that removes private details from text. 20 credits
+Try the redactor with: Call 412-555-0147 or write to study.desk81@example.com
+What did your team buy?
+```

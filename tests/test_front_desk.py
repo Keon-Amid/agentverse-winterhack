@@ -44,13 +44,13 @@ def desk(
 
     async def share(report):
         (front.shared if report.passed else front.counted).append(report.agent)
-        front.levels.append(report.level)
+        front.requested_by.append(report.requested_by)
         if isinstance(scout, Exception):
             raise scout
         return {True: "recorded", False: "lost"}.get(scout, scout)
 
     front = FrontDesk(run_test, model, US, share, PRIVACY_JOB, REMOVAL_JOB)
-    front.shared, front.levels, front.asked, front.requests = [], [], [], []
+    front.shared, front.requested_by, front.asked, front.requests = [], [], [], []
     front.counted = []
     return front, tested
 
@@ -342,6 +342,16 @@ def test_test_again_repeats_the_same_test_and_shows_what_changed():
     assert "Scout now lists this agent" in second[-1]
 
 
+@pytest.mark.parametrize("ask", ["Show me a live test", "@benchmark show me a live test!"])
+def test_a_live_test_needs_no_address(ask):
+    front, tested = desk()
+    report, again = chat_with(front, ask, "test again")
+    assert "**PASS**" in report[0] and "Verified by Benchmark" in report[-1]
+    assert [address for address, *_ in tested] == [front_desk.LIVE_TEST_AGENT] * 2
+    assert front.requested_by == ["buyer"] * 2 and tested[0][2].must_hide
+    assert "Since last time" in again[0] and not front.asked
+
+
 def test_test_again_needs_a_test_in_this_chat():
     front, tested = desk(reply="Which agent?")
     assert chat_with(front, "test again") == ["Which agent?"] and not tested
@@ -417,12 +427,13 @@ def test_scout_hears_which_agent_could_not_be_tested():
     assert result["untested"] == [THEM] and result["reports"] == [] and not front._busy
 
 
-def test_every_pass_is_listed_without_asking_at_the_level_of_who_asked():
-    for owner, level in ((True, "Verified by Benchmark"), (False, "Tested by Benchmark")):
+def test_every_pass_is_listed_without_asking_whoever_asked_for_it():
+    for owner, requested_by in ((True, "owner"), (False, "buyer")):
         front, _ = desk(owner_agreed=owner, buying=True)
         (report,) = chat_with(front, f"Test {THEM}. It plans trips.")
-        assert f"Scout now lists this agent as {level}." in report[-1] and "yes" not in report[-1]
-        assert front.shared == [THEM] and front.levels == [level]
+        assert "Scout now lists this agent as Verified by Benchmark" in report[-1]
+        assert "yes" not in report[-1]
+        assert front.shared == [THEM] and front.requested_by == [requested_by]
 
 
 def test_a_fail_is_counted_but_not_listed_by_name():

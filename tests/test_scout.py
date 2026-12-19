@@ -107,7 +107,7 @@ def test_plan():
 
 def test_chat():
     answer = chat.handle(DEMO)
-    assert "- **Clear Copy** by Sam, 12 credits. Tested by Benchmark." in answer
+    assert "- **Clear Copy** by Sam, 12 credits. Verified by Benchmark." in answer
     assert "Total 12 credits, 38 credits left" in answer
     assert "Left out for lack of a passed privacy check: Briefly" in answer
     assert answer.split("\n\n")[-3:-1] == [chat.PRIVACY_TESTING, chat.PAYMENT]
@@ -187,7 +187,7 @@ def test_marketplace_and_plan():
     ]
     chat.LISTINGS.write_text(json.dumps({"listings": rows}))
     answer = chat.handle(DEMO)
-    assert "- **Clear Copy** by Sam, 18 credits. Tested by Benchmark." in answer
+    assert "- **Clear Copy** by Sam, 18 credits. Verified by Benchmark." in answer
     assert "New Brief, Quick" in answer
     assert chat.BENCHMARK in answer
     assert "Test my agent agent1q... It does X" in answer
@@ -262,7 +262,9 @@ def test_buyer_sessions(monkeypatch):
 
     monkeypatch.setattr(chat, "_sessions", {})
     asyncio.run(chat.respond(DEMO, ("one", "session")))
-    assert "What are you building" in asyncio.run(chat.respond("under 10 credits", ("two", "session")))
+    assert "What are you building" in asyncio.run(
+        chat.respond("under 10 credits", ("two", "session"))
+    )
     assert "Clear Copy" in asyncio.run(chat.respond("under 20 credits", ("one", "session")))
 
 
@@ -472,7 +474,7 @@ def test_tie_and_benchmark_wording():
     answer = chat.handle("Summarize for 50 credits").lower()
     assert answer.startswith("i recommend this listing.")
     assert "tie" not in answer and "cheapest" not in answer
-    assert "tested by benchmark" in answer
+    assert "verified by benchmark" in answer
     assert "passed benchmark" not in chat.handle("Translate for 20 credits").lower()
 
 

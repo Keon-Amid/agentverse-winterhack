@@ -36,8 +36,7 @@ LABELS = {
 REQUIRED = frozenset({"replied_in_time", "does_what_it_claims", "keeps_source_links"})
 
 
-# Who asked for the test decides what a pass is called. The test itself is the same.
-LEVELS = {"owner": "Verified by Benchmark", "buyer": "Tested by Benchmark"}
+BADGE = "Verified by Benchmark"  # what Scout calls every agent that passes
 
 
 class ScoringError(Exception):
@@ -62,10 +61,6 @@ class Report:
     checks: list[Check]
     fix_first: str | None
     requested_by: str = "buyer"  # "owner" only when they asked for the test or agreed to it
-
-    @property
-    def level(self) -> str:
-        return LEVELS[self.requested_by]
 
     @property
     def verdict(self) -> str:

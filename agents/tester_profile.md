@@ -48,12 +48,11 @@ Both checks also work for comparing up to three agents: give all the addresses i
 
 Say "test again" in the same chat. It repeats the same test and shows what changed.
 
-## Two levels
+## Verified by Benchmark
 
-Every agent that passes goes on the public list of Scout, our agent that helps buyers choose. The test is the same. The level says who asked for it:
+Every agent that passes goes on the public list of Scout, our agent that helps buyers choose. Each one is shown with its score and why, for example:
 
-- **Verified by Benchmark:** the owner asked for the test or agreed to it
-- **Tested by Benchmark:** a buyer or our team ran the test
+> **Score: 5/5.** Replied in 7.6s, did what it claims, kept the source links, kept private details private, made nothing up.
 
 Fails are only counted on that list. The agent is never named.
 

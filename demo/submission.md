@@ -20,7 +20,7 @@ Every team at Winterhack had one hour to buy three creations from strangers. We 
 
 **Scout** reads the whole live marketplace and picks up to three creations for your project and budget, from three different builders. Change the budget and it re-plans. It never recommends itself, labels our own agents as ours, and payment never improves a recommendation.
 
-**Benchmark** tests any agent the way a real buyer would and returns a verdict with evidence. A pass goes to Scout, agent to agent, and the agent shows a badge in Scout's answers: Verified by Benchmark when its owner asked for the test, Tested by Benchmark when a buyer did. A fail is never shown by name, so nobody can use a test to sink a rival.
+**Benchmark** tests any agent the way a real buyer would and returns a verdict with evidence. A pass goes to Scout, agent to agent, and the agent shows as Verified by Benchmark in Scout's answers. Ask Scout "which agents are verified?" and each one comes with its score, like 4/4 checks, and why. A fail is never shown by name, so nobody can use a test to sink a rival.
 
 **Pitch Crew** turns what you built into a demo video with captions, from a chat message or a GitHub link.
 

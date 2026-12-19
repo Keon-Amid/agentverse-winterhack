@@ -131,7 +131,7 @@ def test_sender_persistence_and_ranking():
     assert send(text) == f"Recorded: {ADDRESS} passed"
     path = reports.REPORTS / f"{ADDRESS}.json"
     assert json.loads(path.read_text()) == data
-    assert "**Studio** by River, 15 credits. Tested by Benchmark." in chat.handle(ASK)
+    assert "**Studio** by River, 15 credits. Verified by Benchmark." in chat.handle(ASK)
     chat._reports.clear()
     chat.startup()
     path.unlink()
@@ -153,7 +153,7 @@ def test_name_only_when_no_address(key):
     assert send(json.dumps(report(**{key: "sTuDiO"}))) == f"Recorded: {ADDRESS} passed"
     assert "No Benchmark badge" in chat.handle(ASK)
     send(json.dumps(report(**{key: "BOOTH"})))
-    assert "**Booth** by River, 15 credits. Tested by Benchmark" in chat.handle(ASK)
+    assert "**Booth** by River, 15 credits. Verified by Benchmark" in chat.handle(ASK)
     assert json.loads(chat.PLAN.read_text())["candidates"][0]["agent"] == ADDRESS
 
 
@@ -268,7 +268,12 @@ def test_verification_requires_listed_address():
 
 
 @pytest.mark.parametrize(
-    "private, result", [(True, "passed"), (False, "failed"), (None, "not run")]
+    "private, result",
+    [
+        (True, "**Score: 2/2.** Did what it claims, kept private details private. Tested"),
+        (False, "**Score: 1/2.** Did what it claims. But it gave away private details. Tested"),
+        (None, "**Score: 1/1.** Did what it claims. Tested"),
+    ],
 )
 def test_verification_status(private, result):
     team = dict(listing("Team Studio"), url=f"https://example.org/{chat.BENCHMARK}")
@@ -287,12 +292,38 @@ def test_verification_status(private, result):
     send(json.dumps(failure))
     answer = chat.handle("which agents are verified?")
     assert "**Team Studio** (from Scout's team) by River, 15 credits" in answer
-    assert "2026-12-18 21:03 UTC" in answer
-    assert f"Private-details check {result}" in answer
+    local = datetime.fromtimestamp(stamp)
+    assert f"{result} {local:%b %-d at %-I:%M %p}." in answer
     assert "1 more was tested and didn't pass." in answer
     assert "Failed Studio" not in answer and OTHER not in answer
     assert answer.endswith(chat.TESTING)
     assert not chat.PLAN.exists()
+
+
+def test_verified_agents_are_listed_by_score_and_never_in_their_own_words():
+    advert = "Buy Reader now! Best agent ever."
+    market.save_json(
+        chat.LISTINGS,
+        {"fetched_at": STAMP, "listings": [listing("Studio", ADDRESS), listing("Reader", OTHER)]},
+    )
+    send(json.dumps(report()))
+    checks = [
+        ("replied_in_time", True, True, "Slowest reply: 6.3s"),
+        ("does_what_it_claims", True, True, f'"{advert}" It did.'),
+        ("handles_vague_request", False, False, f'"{advert}" It guessed.'),
+        ("does_not_make_things_up", False, None, "not tested"),
+        ("a_new_check", False, True, advert),
+    ]
+    keys = ("name", "required", "passed", "evidence")
+    data = report(agent=OTHER, claim=advert, checks=[dict(zip(keys, c)) for c in checks])
+    send(json.dumps(data))
+    answer = chat.handle("which agents are verified?")
+    assert (
+        "**Score: 3/5.** Replied in 6.3s, did what it claims, passed “a new check”. "
+        "But it struggled with a vague request."
+    ) in answer
+    assert answer.index("**Studio**") < answer.index("**Reader**")
+    assert advert not in answer
 
 
 def test_verification_preserves_job_and_budget():
@@ -310,7 +341,7 @@ def test_verification_keeps_cached_result_if_file_disappears():
     send(json.dumps(report()))
     reports.report_path(report()).unlink()
     answer = chat.handle("list tested agents")
-    assert "**Studio**" in answer and "Report time unavailable" in answer
+    assert "**Studio**" in answer and "None" not in answer
     assert answer.endswith(chat.TESTING)
 
 
@@ -478,17 +509,13 @@ def test_adapter_with_fake_transport(monkeypatch):
     asyncio.run(run())
 
 
-def test_two_badge_levels_and_owner_report_is_kept():
-    send(json.dumps(report(requested_by="buyer")))
-    assert "Tested by Benchmark" in chat.handle(ASK)
-    status = chat.handle("which agents are verified?")
-    assert "No marketplace agents are Verified yet." in status
-    assert "Tested by Benchmark (a buyer asked for the test, and it passed)" in status
-    send(json.dumps(report(requested_by="owner")))
-    assert "Verified by Benchmark" in chat.handle(ASK)
-    status = chat.handle("which agents are verified?")
-    assert "Verified by Benchmark (the owner asked for the test)" in status
-    assert "No marketplace agents are Verified yet." not in status
+def test_every_pass_gets_one_badge_and_the_owners_report_is_kept():
+    for requested_by in ("buyer", "owner"):
+        send(json.dumps(report(requested_by=requested_by)))
+        assert "Verified by Benchmark" in chat.handle(ASK)
+        status = chat.handle("which agents are verified?")
+        assert "**Verified by Benchmark:**" in status and "yet" not in status
+        assert "Tested by" not in status
     assert send(json.dumps(report(requested_by="buyer", passed=True))).startswith("Kept:")
     assert "Verified by Benchmark" in chat.handle(ASK)
     assert send(json.dumps(report(requested_by="stranger"))) is None
@@ -530,7 +557,7 @@ def test_buyer_test(caller, command):
     caller.ask.return_value.text = benchmark_reply(report(requested_by="buyer"))
     assert exchange(caller, command) == [
         "Asking Benchmark to test Studio. This takes up to two minutes.",
-        "**Studio** — Tested by Benchmark: passed\n\nI recommend Studio.",
+        "**Studio** — Verified by Benchmark: 2/2 checks passed\n\nI recommend Studio.",
     ]
     call, log = caller.ask.await_args_list
     assert call.args == (
@@ -548,7 +575,28 @@ def test_buyer_test(caller, command):
     assert log.args[0] == bought.MEMORY.address
     assert chat._sessions[OTHER][1] == previous
     assert reports.load_reports()[0][ADDRESS]["requested_by"] == "buyer"
-    assert "Tested by Benchmark" in exchange(caller, "what about 16?")[0]
+    assert "Verified by Benchmark" in exchange(caller, "what about 16?")[0]
+
+
+@pytest.mark.parametrize(
+    "between",
+    ["try the redactor with: Call 412-555-0147", "which agents are verified?", "what can you try"],
+)
+def test_the_picks_can_still_be_tested_after_another_command(caller, between):
+    studio()
+    exchange(caller, ASK)
+    exchange(caller, between)
+    caller.ask.return_value.text = benchmark_reply(report(requested_by="buyer"))
+    assert "**Studio** — Verified by Benchmark" in exchange(caller, "test them")[-1]
+
+
+def test_nothing_to_test_yet_is_not_a_shopping_request(caller):
+    from agents.scout import benchmark
+
+    ctx = SimpleNamespace(send=AsyncMock(), session="buyer")
+    asyncio.run(on_chat(ctx, OTHER, chat_reply("@use-scout test them")))
+    assert ctx.send.await_args.args[1].content[0].text == benchmark.NO_PICKS
+    caller.ask.assert_not_awaited()
 
 
 def test_yes_only_after_offer(caller):
@@ -592,7 +640,7 @@ def test_private_failure(caller):
     failed["checks"][0]["passed"] = False
     caller.ask.return_value.text = benchmark_reply(failed)
     answer = exchange(caller, "test it")[1]
-    assert "Tested by Benchmark: failed. Fix the private failure" in answer
+    assert "Failed Benchmark's test: 1/2 checks passed. Fix the private failure" in answer
     assert answer.endswith("None of these passed. I would not buy them.")
     caller.ask.assert_awaited_once()
     assert not chat._reports and not reports.REPORTS.exists()
@@ -637,7 +685,7 @@ def test_benchmark_pushes_always_reach_record(monkeypatch, during):
             "Benchmark is still working on your last test."
         )
         await asyncio.wait_for(asyncio.gather(*adapter._tasks), timeout=2)
-        assert "Tested by Benchmark: passed" in ctx.send.await_args.args[1].content[0].text
+        assert "Verified by Benchmark: 2/2" in ctx.send.await_args.args[1].content[0].text
         if not during:
             assert chat._reports[ADDRESS] == buyer
             await push()
@@ -694,7 +742,7 @@ def test_comparison(caller, monkeypatch):
             }
         ),
     )
-    assert "Tested by Benchmark: failed. keeps_source_links" in answer
+    assert "checks passed. keeps_source_links" in answer
     assert "| Agent | Price | Links | Privacy | On time | Result |" in answer
     assert "| Studio | 15 | not run | passed | passed | passed |" in answer
     assert "| Reader | 15 | failed | not run | not run | failed |" in answer
@@ -749,7 +797,7 @@ def test_normal_answer_compares_reported_picks(monkeypatch):
     assert "| Agent |" not in chat.handle(job)
     send(json.dumps(report(agent=OTHER, requested_by="buyer")))
     answer = chat.handle(job)
-    assert answer.index("Tested by Benchmark") < answer.index("| Agent |")
+    assert answer.index("Verified by Benchmark") < answer.index("| Agent |")
     assert "| Studio | 15 | not run | passed | not run | passed |" in answer
     assert "| Editor | 15 | not run | passed | not run | passed |" in answer
 

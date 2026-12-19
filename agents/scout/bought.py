@@ -126,7 +126,9 @@ class Purchases:
             if selected:
                 await self.start_test(ctx, sender, tests, selected)
                 return True
-            tests.picks = []
+        if self.caller and benchmark.wants_test(text):
+            await ctx.send(sender, chat_reply(benchmark.NO_PICKS))
+            return True
         if text.casefold().rstrip("?! .") in ("what can you try", "what did your team buy"):
             await ctx.send(sender, chat_reply(MENU))
             return True

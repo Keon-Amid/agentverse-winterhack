@@ -6,7 +6,7 @@ import json
 import logging
 import re
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import datetime
 from decimal import Decimal
 from http.client import HTTPException
 from pathlib import Path
@@ -14,7 +14,7 @@ from time import monotonic
 
 from . import benchmark, github, market, reports
 from .catalog import CATALOG, load_catalog
-from .core import build_plan, private_of
+from .core import build_plan
 from .market import LISTINGS, save_json
 from .match import (
     BENCHMARK,
@@ -100,7 +100,7 @@ def _verification_status():
     listings = _snapshot["listings"]
     entries, _ = load_catalog(CATALOG)
     by_address, _ = reports.indexes(entries, _reports.copy())
-    verified, tested = [], []
+    verified = []
     failed = 0
     for address, entry in by_address.items():
         report = entry["report_data"]
@@ -116,23 +116,28 @@ def _verification_status():
         try:
             modified = Path(entry["report"]).stat().st_mtime
         except OSError:
-            timestamp = "Report time unavailable"
+            tested = ""
         else:
-            timestamp = f"Report saved {datetime.fromtimestamp(modified, UTC):%Y-%m-%d %H:%M UTC}"
-        privacy = {True: "passed", False: "failed", None: "not run"}[private_of(report)]
-        level = verified if report.get("requested_by") == "owner" else tested
-        level.append(
-            f"- **{row['name']}**{team_label(row)} by {row['creator']}, {_credits(row['price'])}. "
-            f"{timestamp}. Private-details check {privacy}."
+            tested = f" Tested {datetime.fromtimestamp(modified):%b %-d at %-I:%M %p}."
+        line = (
+            f"- **{_short_name(row['name'])}**{team_label(row)} by {row['creator']}, "
+            f"{_credits(row['price'])}. **Score: {benchmark.score(report)}.** "
+            f"{benchmark.why(report)}{tested}"
         )
+        missed = sum(c["passed"] is not True for c in report["checks"])
+        verified.append((missed, -len(report["checks"]), row["name"].casefold(), line))
     if verified:
-        lines = ["Verified by Benchmark (the owner asked for the test)", *verified]
+        lines = [
+            f"**{benchmark.BADGE}:** it messaged these agents like a real customer. "
+            + "The score is how many of its checks each one passed.",
+            "",
+            *(line for *_, line in sorted(verified)),
+            "",
+        ]
     else:
         lines = ["No marketplace agents are Verified yet."]
-    if tested:
-        lines += ["", "Tested by Benchmark (a buyer asked for the test, and it passed)", *tested]
     if failed:
-        more = " more" if verified or tested else ""
+        more = " more" if verified else ""
         verb = "was" if failed == 1 else "were"
         lines.append(f"{failed}{more} {verb} tested and didn't pass.")
     return "\n".join([*lines, TESTING])
@@ -197,23 +202,14 @@ def _lookup(name, listings):
     return None
 
 
-NO_BADGE = "No Benchmark badge"
-
-
-def _badge(passed, report=None):
-    """Owner-requested passes are Verified; a pass a buyer asked for is Tested."""
-    if passed is not True:
-        return None
-    owner = (report or {}).get("requested_by") == "owner"
-    return "Verified by Benchmark" if owner else "Tested by Benchmark"
+def _badge(passed):
+    # Same words for untested and failed: Scout never shows a fail by name.
+    return benchmark.BADGE if passed is True else "No Benchmark badge"
 
 
 def _details(row, answered, failure=None):
     passed = (row.get("report_data") or {}).get("passed")
-    # Same words for untested and failed: Scout never shows a fail by name.
-    status = {False: NO_BADGE, None: NO_BADGE}
-    status[True] = _badge(True, row.get("report_data"))
-    label = benchmark.verdict(failure) if failure else status[passed]
+    label = benchmark.verdict(failure) if failure else _badge(passed)
     blocks = [
         (
             f"**{_short_name(row['name'])}**{team_label(row)} by {row['creator']}, "
@@ -260,7 +256,7 @@ def _reply(request, plan, listings, fetched, skipped, *, general=False, tests=No
     by_listing = {(row["name"], row["creator"], row["agent"]): row for row in listings}
     tested = []
     for c in picks:
-        badge = _badge(c["passed"], _reports.get(c.get("agent") or "")) or NO_BADGE
+        badge = _badge(c["passed"])
         name = _short_name(c["name"])
         listing = by_listing[c["name"], c["creator"], c["agent"]]
         label = team_label(listing)
@@ -346,7 +342,6 @@ async def respond(text: str, session: tuple | None = None, *, purchases=None) ->
     try:
         tests = buyer_tests(sender)
         if tests:
-            tests.picks = []
             tests.offered = False
         if not isinstance(text, str):
             return None if sender == BENCHMARK else APOLOGY
@@ -372,6 +367,8 @@ async def respond(text: str, session: tuple | None = None, *, purchases=None) ->
 
                 answer += "\n" + STATUS
             return answer
+        if tests:
+            tests.picks = []  # a new request replaces them
         # ASI:One may assign a fresh transport session to every turn.
         now = monotonic()
         while _sessions:

@@ -33,3 +33,15 @@ Agentverse profile: https://agentverse.ai/agents/details/agent1q2hvhkzsp0vuqpzpl
 Built with Fetch.ai uAgents and ASI:One.
 
 **URL:** https://asi1.ai/ai/agent1q2hvhkzsp0vuqpzplln8uptx240zdr3tdy0jmpcwg2nr5jayq6pr5xa5qsc
+
+## Buttons
+
+The round buttons on Benchmark's ASI:One page. On Agentverse, open the agent's **Profile**, edit **Starter Prompts**, paste these one per line, then save:
+
+```
+Show me a live test
+Test my agent
+Compare two agents before I buy one
+What do you check?
+How do I get Verified by Benchmark?
+```
