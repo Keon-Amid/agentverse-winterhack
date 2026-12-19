@@ -659,3 +659,18 @@ def test_without_ai_footage_scenes_are_title_cards_that_cost_nothing(tmp_path):
     )  # headline and project name
     assert ONE[0] not in drawn[0] and TWO[0] in drawn[1]  # no headline: the line itself is the card
     assert runware.drawn == [] and runware.filmed == [] and filmed["spent"] == 0 and filmed["film"]
+
+
+def test_one_long_recording_carries_on_through_the_next_scenes(tmp_path):
+    clip(tmp_path / "screen.mp4", 8, "640x400")
+
+    async def steps(client):
+        draft = await (await client.post("/api/drafts", json={"text": "x"})).json()
+        url = f"/api/drafts/{draft['id']}"
+        mine = (tmp_path / "screen.mp4").read_bytes()
+        return await (await client.put(f"{url}/scenes/1/clip?name=a.mp4", data=mine)).json()
+
+    three = scenes(ONE, TWO, THREE)
+    draft, _, _ = drive(tmp_path, [three], steps)
+    # 8 seconds over three 3-second scenes: all three are covered, the last one by 2 seconds
+    assert [s["own"] for s in draft["scenes"]] == [True, True, True] and draft["price"] == 0

@@ -36,7 +36,7 @@ MAX_MESSAGE = 4000
 # This page only opens on this computer, so it may use the computer's own GitHub sign-in.
 READ_HERE = partial(repo.with_repo, signed_in=True)
 AT_ONCE = 4
-MAX_SPOKEN_LINES = 12  # each line read by the AI voice is one paid request
+MAX_SPOKEN_LINES = 30  # each line read by the AI voice is one paid request (a 3-minute video is 24)
 ROOT = web.AppKey("root", Path)
 ASK = web.AppKey("ask", object)
 RUNWARE = web.AppKey("runware", maker.Runware)
@@ -156,8 +156,14 @@ async def ai_voice(request: web.Request) -> web.Response:
         spoken = [path / f"spoken-{number}-{n}.mp3" for n in range(len(lines))]
         try:
             runware = request.app[RUNWARE]
+            room = asyncio.Semaphore(AT_ONCE)  # a long script is 20 or more lines
+
+            async def read(line, file) -> float:
+                async with room:
+                    return await runware.speak(line.text, file)
+
             costs = await asyncio.gather(
-                *(runware.speak(line.text, file) for line, file in zip(lines, spoken, strict=True))
+                *(read(line, file) for line, file in zip(lines, spoken, strict=True))
             )
             starts = [line.start for line in lines] + [project["seconds"]]
             clips = [(file, starts[n], starts[n + 1] - starts[n]) for n, file in enumerate(spoken)]
@@ -513,11 +519,23 @@ async def own_clip(request: web.Request) -> web.Response:
                 async for chunk in request.content.iter_chunked(1024 * 256):
                     file.write(chunk)
             try:
-                await video_seconds(clip)
+                length = await video_seconds(clip)
             except MediaError:
                 clip.unlink()
                 raise
             scene["own"] = clip.name
+            scene.pop("product", None)
+            # A recording longer than its scene carries on through the next scenes, so one
+            # screen recording can cover the whole "how it works" part.
+            at = float(scene["seconds"])
+            for later in draft.data["scenes"][number:]:
+                if length - at < 2:
+                    break
+                piece = f"own-{secrets.token_hex(6)}.mp4"
+                await segment(clip, at, later["seconds"], draft.path / piece)
+                later["own"] = piece
+                later.pop("product", None)
+                at += later["seconds"]
         draft.data["film"] = None
         draft.save()
         return draft.reply()

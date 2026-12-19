@@ -140,6 +140,7 @@ div.frame { border: 1px dashed var(--line) }
           <label><input type="radio" name="seconds" value="30" checked><span>30 sec</span></label>
           <label><input type="radio" name="seconds" value="60"><span>1 min</span></label>
           <label><input type="radio" name="seconds" value="120"><span>2 min</span></label>
+          <label><input type="radio" name="seconds" value="150"><span>2.5 min</span></label>
           <label><input type="radio" name="seconds" value="180"><span>3 min</span></label>
         </fieldset>
         <button class="btn main" id="send">Write the scenes</button>
@@ -157,7 +158,7 @@ div.frame { border: 1px dashed var(--line) }
 const $ = id => document.getElementById(id)
 let draft = null, busy = false
 const make = (tag, props = {}, ...kids) => { const el = Object.assign(document.createElement(tag), props); el.append(...kids); return el }
-const spoken = s => s < 60 ? `${s}-second` : `${s / 60}-minute`
+const spoken = s => s < 60 ? `${s}-second` : `${s / 60}-minute`.replace('2.5', 'two-and-a-half')
 // Picking a length that is clearly different from the video's length means "write it again".
 const resized = seconds => !!draft && Math.abs(seconds - draft.seconds) > Math.max(6, draft.seconds * .2)
 const clock = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
@@ -202,7 +203,7 @@ function scene(s, index, start) {
   } else {
     const file = make('input', { type: 'file', accept: '.mp4,.mov,.m4v,.webm' })
     file.onchange = () => file.files[0] && work('Adding your recording…', () => api(`${path}?name=${encodeURIComponent(file.files[0].name)}`, { method: 'PUT', body: file.files[0] }))
-    swap = make('label', { className: 'swap' }, 'Use my own recording', file)
+    swap = make('label', { className: 'swap', title: 'A recording longer than this scene carries on into the next scenes.' }, 'Use my own recording', file)
   }
   const meta = make('div', { className: 'meta' }, make('span', { textContent: `Scene ${index + 1}${s.product ? ', the real product' : s.own ? ', your recording' : s.card ? ', title card' : ''}` }),
     make('span', { textContent: `${clock(start)} to ${clock(start + s.seconds)}` }))
