@@ -180,3 +180,30 @@ def test_a_strangers_page_may_only_be_on_the_open_internet(tmp_path):
         return local
 
     assert asyncio.run(go()) == [False] * 6
+
+
+@pytest.mark.skipif(not tour.chrome_path(), reason="Chrome isn't installed")
+def test_a_pop_up_is_closed_before_filming_and_the_light_version_is_used(tmp_path):
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "index.html").write_text("""<!doctype html><title>Shop</title>
+<style>body{margin:0;background:#fff;color:#111;font:40px sans-serif}
+@media (prefers-color-scheme: dark){body{background:#000;color:#fff}}
+#cookie-banner{position:fixed;inset:0;background:#f0f;display:grid;place-content:center}</style>
+<h1>Welcome to the shop</h1>
+<div id="cookie-banner">We use cookies <button onclick="this.parentElement.remove()">Accept all</button></div>""")
+
+    async def go():
+        async with tour.running(site) as url:
+            return await tour.record(url, tmp_path / "out", most_clicks=0)
+
+    recording = asyncio.run(go())
+    frame = subprocess.run(
+        ["ffmpeg", "-v", "error", "-ss", "1", "-i", str(tmp_path / "out" / recording["video"]),
+         "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "8x8", "-"],
+        check=True, capture_output=True,
+    ).stdout  # fmt: skip
+    bright = sum(frame) / len(frame)
+    magenta = sum(1 for n in range(0, len(frame), 3) if frame[n] > 200 and frame[n + 1] < 80)
+    assert magenta == 0 and bright > 200  # no banner over the page, and a white page, not black
+    assert recording["changes"][0] == 0.0

@@ -42,6 +42,7 @@ ASK = web.AppKey("ask", object)
 RUNWARE = web.AppKey("runware", maker.Runware)
 READ = web.AppKey("read", object)
 TOUR = web.AppKey("tour", object)
+TALK = web.AppKey("talk", object)
 STATUS = web.AppKey("status", list)
 CAMERA = web.AppKey("camera", asyncio.Lock)
 BUSY = web.AppKey("busy", set)
@@ -365,6 +366,8 @@ async def tell(request: web.Request) -> web.Response:
     # is opened for them, and only public repos are read for them.
     visitor = public.is_visitor(request)
     read = repo.with_repo if visitor else request.app[READ]
+    # Did they ask to see the real product in the video? (Strangers do unless they say no.)
+    asked = bool(body.get("product", visitor)) and "id" not in request.match_info
     if visitor:
         public.book_write(request.app[ROOT])
         # A stranger's product is filmed only from a public web address, never by starting a repo.
@@ -389,6 +392,22 @@ async def tell(request: web.Request) -> web.Response:
                     problem = f" I couldn't film the real product, so every scene is drawn. {error}"
             status.append("Reading what it says about itself…")
             told = await read(text)
+            if asked and not recording and not problem:
+                # Nothing to open in a browser. If the project is agents, the product is the
+                # conversation: ask them what they do and film the real answers.
+                try:
+                    log = (lambda _: None) if visitor else status.append
+                    async with request.app[CAMERA]:
+                        recording = await request.app[TALK](told, draft.path, log)
+                except Exception as error:
+                    if type(error).__name__ != "TourError":
+                        logger.exception("filming the agents failed")
+                    problem = f" I couldn't film the real product, so every scene is drawn. {error}"
+                if not recording and not problem and not visitor:
+                    problem = (
+                        " I found no page to open and no agents to talk to in this project, so"
+                        " every scene is drawn. You can swap your own recording into any scene."
+                    )
             if recording:
                 told += "\n\n" + maker.seen_on_screen(recording)
             chat = [*draft.data["chat"], {"from": "customer", "text": told}]
@@ -404,8 +423,13 @@ async def tell(request: web.Request) -> web.Response:
                 draft.data["recording"] = recording  # kept, so it never has to be recorded twice
                 status.append("Choosing where to show the real product…")
                 shown = await draft.show_product(scenes, recording, request.app[ASK])
+                real = (
+                    "real answers from the project's own agents"
+                    if recording.get("kind") == "chat"
+                    else "the real product running"
+                )
                 note += (
-                    f" {shown} of the scenes show the real product running."
+                    f" {shown} of the scenes show {real}."
                     if shown
                     else " I recorded the product, but no line matched what was on screen."
                 )
@@ -546,12 +570,19 @@ async def plain_errors(request: web.Request, handler):
         return web.Response(status=502, text="Lost the connection to Runware. Try again.")
 
 
+async def film_agents(readme: str, folder: Path, log) -> dict | None:
+    from agents.pitch import talk  # Chrome is only needed when this is used
+
+    return await talk.film(readme, folder, log)
+
+
 def make_app(
     root: Path = DEFAULT_ROOT,
     ask: AskModel = maker.ask_patiently,
     runware: maker.Runware | None = None,
     read=READ_HERE,
     tour=repo.film_product,
+    talk=None,
 ) -> web.Application:
     app = web.Application(client_max_size=MAX_UPLOAD, middlewares=[plain_errors])
     app[ROOT] = root
@@ -560,6 +591,7 @@ def make_app(
     app[BUSY] = set()
     app[READ] = read
     app[TOUR] = tour
+    app[TALK] = talk or film_agents
     app[STATUS] = []
     app[CAMERA] = asyncio.Lock()
     app.add_routes([

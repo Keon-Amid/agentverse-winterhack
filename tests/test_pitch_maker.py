@@ -494,6 +494,9 @@ def test_scenes_about_how_it_works_show_the_real_product_recording(tmp_path):
         four, [None, 0, None, 1], {"steps": [{"at": 0.0}, {"at": 12.0}], "seconds": 20}
     )
     assert rolling == [None, 0.0, 5.0, 12.0]  # the scene in between keeps the recording rolling
+    frozen = {"steps": [{"at": 0.0}, {"at": 12.0}], "seconds": 20, "changes": [0.0, 1.0, 2.5]}
+    assert maker.product_cuts(four, [None, 0, 0, 1], frozen) == [None, 0.0, None, 12.0]
+    # ...but a still screen is never shown twice in a row: those scenes are drawn instead
 
     # The model answers the "where to show it" question with nothing: the words decide instead.
     nothing = {f"show_{n}": "" for n in range(1, 7)}
@@ -567,4 +570,47 @@ def test_a_stranger_gets_real_footage_only_from_a_public_web_address(tmp_path):
     assert calls == [{"public_only": True}]  # the repo link alone never reaches the recorder
     assert (
         repo.site_in(texts[0]) is None and repo.site_in(texts[1]) == "https://scout.example.com/app"
+    )
+
+
+def test_a_project_made_of_agents_is_shown_by_filming_real_answers_from_them(tmp_path):
+    from agents.pitch import talk
+
+    readme = "| **Scout** | picks | [Chat](https://asi1.ai/ai/agent1q" + "a" * 58 + ") |\n"
+    readme += "- Benchmark: `agent1q" + "b" * 58 + "`"
+    names = [agent["name"] for agent in talk.agents_in(readme)]
+    assert names == ["Scout", "Benchmark"] and "<b>FAIL</b>" in talk.page(
+        [{"name": "B", "address": "agent1q" + "b" * 58, "question": "?", "answer": "**FAIL** <x>",
+          "seconds": 3}]
+    )  # fmt: skip
+
+    async def nothing_to_open(text, folder, log, **how):
+        return None
+
+    async def agents(told, folder, log):
+        clip(folder / "own-bbbbbbbbbbbb.mp4", 12, "1280x704")
+        steps = [{"at": 0.8, "did": 'Asked Scout "What do you do?"', "text": "Scout answered: x"}]
+        return {"video": "own-bbbbbbbbbbbb.mp4", "seconds": 12.0, "title": "t", "steps": steps,
+                "kind": "chat"}  # fmt: skip
+
+    async def none_found(told, folder, log):
+        return None
+
+    async def go(talk):
+        answers = [scenes(ONE, TWO), {f"show_{n}": "1" if n == 2 else "" for n in range(1, 7)}]
+
+        async def ask(brief, data, schema):
+            return answers.pop(0)
+
+        app = make_app(tmp_path, ask, FakeRunware(), tour=nothing_to_open, talk=talk)
+        async with TestClient(TestServer(app)) as client:
+            reply = await client.post("/api/drafts", json={"text": "x", "product": True})
+            return await reply.json()
+
+    draft = asyncio.run(go(agents))
+    assert [s["product"] for s in draft["scenes"]] == [False, True]
+    assert "show real answers from the project's own agents" in draft["chat"][-1]["text"]
+    assert (
+        "no page to open and no agents to talk to"
+        in asyncio.run(go(none_found))["chat"][-1]["text"]
     )

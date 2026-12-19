@@ -280,18 +280,36 @@ def product_cuts(
             # Between two product scenes, keep the recording rolling instead of cutting away to a
             # drawn picture and back, for as long as there is recording left.
             inside = bool(picked) and picked[0] < n < picked[-1]
-            rolling = inside and starts[-1] is not None and cursor < recording["seconds"] - 2
+            rolling = (
+                inside
+                and starts[-1] is not None
+                and cursor < recording["seconds"] - 2
+                and _moves(recording, cursor, scene["seconds"])
+            )
             starts.append(cursor if rolling else None)
             cursor += scene["seconds"] if rolling else 0
             last_step = None
             continue
         used = used if step == last_step else 0.0
         at = max(0.0, min(recording["steps"][step]["at"] + used, recording["seconds"] - 1))
+        if starts and starts[-1] is not None and not _moves(recording, at, scene["seconds"]):
+            # Nothing happens on screen in this stretch, and the scene before already showed it.
+            starts.append(None)
+            last_step = None
+            continue
         starts.append(at)
         used += scene["seconds"]
         cursor = at + scene["seconds"]
         last_step = step
     return starts
+
+
+def _moves(recording: dict, start: float, seconds: float) -> bool:
+    """Does the picture change during this stretch? Unknown counts as yes."""
+    changes = recording.get("changes")
+    if changes is None:
+        return True
+    return any(start + 0.5 < at < start + seconds for at in changes)
 
 
 def _fill(scenes: list[dict], seconds: int) -> None:

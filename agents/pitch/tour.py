@@ -458,6 +458,40 @@ NEVER = (
 
 TEXT_JS = "(document.body ? document.body.innerText : '')"
 
+# Gets pop-ups out of the way before filming: cookie banners, sign-up boxes, donation boxes. It
+# clicks their own close or answer button when there is one, and hides them when there isn't.
+# Returns how many it dealt with.
+CLEAR_JS = r"""
+(() => {
+  const words = /cookie|consent|gdpr|banner|popup|pop-up|modal|overlay|newsletter|subscribe|donat|dialog|interstitial/i;
+  const way_out = /^(×|✕|x|close|dismiss|no,? thanks?|not now|maybe later|later|skip|reject( all)?|decline( all)?|accept( all)?|allow( all)?|agree|i agree|got it|ok(ay)?|i understand|continue)$/i;
+  const view = innerWidth * innerHeight;
+  let cleared = 0;
+  for (const el of document.querySelectorAll('body *')) {
+    const style = getComputedStyle(el);
+    const floats = style.position === 'fixed' || style.position === 'sticky';
+    const dialog = el.matches('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]');
+    if (!floats && !dialog) continue;
+    const box = el.getBoundingClientRect();
+    if (box.width < 40 || box.height < 30 || style.display === 'none' || style.visibility === 'hidden') continue;
+    const share = (Math.min(box.right, innerWidth) - Math.max(box.left, 0)) * (Math.min(box.bottom, innerHeight) - Math.max(box.top, 0)) / view;
+    const named = words.test(`${el.id} ${el.className && el.className.baseVal === undefined ? el.className : ''} ${el.getAttribute('aria-label') || ''}`);
+    const menu = box.top <= 2 && box.height < 140 && !named;   // a site's own top bar stays
+    if (menu || !(dialog || share >= 0.25 || (named && share >= 0.02))) continue;
+    const exits = [...el.querySelectorAll('button, [role=button], a, input[type=button], input[type=submit]')].filter((b) => {
+      const label = (b.innerText || b.value || b.getAttribute('aria-label') || b.title || '').replace(/\s+/g, ' ').trim();
+      return way_out.test(label) || /close|dismiss/i.test(b.getAttribute('aria-label') || '');
+    });
+    if (exits.length) exits[0].click(); else el.style.setProperty('display', 'none', 'important');
+    cleared += 1;
+  }
+  for (const root of [document.documentElement, document.body]) {
+    if (root && getComputedStyle(root).overflow === 'hidden' && cleared) root.style.setProperty('overflow', 'auto', 'important');
+  }
+  return cleared;
+})()
+"""
+
 # Picks the next thing worth clicking, remembers it in window.__tourNext and says where it is on the page.
 PICK_JS = """
 (() => {
@@ -709,6 +743,11 @@ async def _open(chrome: _Chrome, url: str) -> None:
         deviceScaleFactor=1,
         mobile=False,
     )
+    # Film the light version of a site that has both: it reads better in a video.
+    await chrome.send(
+        "Emulation.setEmulatedMedia",
+        features=[{"name": "prefers-color-scheme", "value": "light"}],
+    )
     await chrome.send("Browser.setDownloadBehavior", behavior="deny")
     await chrome.send("Page.setDownloadBehavior", behavior="deny")
     loaded.clear()
@@ -834,24 +873,32 @@ class _PublicOnly:
         url = event.get("request", {}).get("url", "")
         inline = url.startswith(("data:", "blob:"))
         page = event.get("resourceType") == "Document"
-        allowed = inline or (
-            await is_public(url) and (not page or urlsplit(url).hostname == self.home)
-        )
+        host = urlsplit(url).hostname or ""
+        site = ".".join((self.home or "").split(".")[-2:])  # en.example.org is still example.org
+        same_site = host == self.home or host == site or host.endswith("." + site)
+        allowed = inline or (await is_public(url) and (not page or same_site))
         if allowed:
             self.chrome.post("Fetch.continueRequest", requestId=event["requestId"])
         else:
-            self.chrome.post(
-                "Fetch.failRequest", requestId=event["requestId"], errorReason="BlockedByClient"
-            )
+            # "Aborted" leaves the page where it is. Any other reason shows Chrome's error page,
+            # which would then be in the video.
+            why = "Aborted" if page else "BlockedByClient"
+            self.chrome.post("Fetch.failRequest", requestId=event["requestId"], errorReason=why)
 
 
 async def record(
-    url: str, folder: Path, most_clicks: int = 4, log: Log = _quiet, public_only: bool = False
+    url: str,
+    folder: Path,
+    most_clicks: int = 4,
+    log: Log = _quiet,
+    public_only: bool = False,
+    hold: float = 0.0,
 ) -> dict:
     """Open `url` in headless Chrome at 1280x704, record the screen while touring the page, and return
     {"video": "own-<12 hex>.mp4" (saved in `folder`), "seconds", "title", "text", "steps": [{"at", "did", "text"}]}.
 
     `public_only` is for a page a stranger asked for: nothing on this machine or network is opened.
+    `hold` keeps filming that many seconds after the tour, for a page that plays by itself.
     """
     folder = Path(folder)
     cannot = TourError(f"I couldn't open {url} in Chrome.")
@@ -875,6 +922,12 @@ async def record(
                     chrome.on["Fetch.requestPaused"] = guard.paused
                     await chrome.send("Fetch.enable", patterns=[{"urlPattern": "*"}])
                 await _open(chrome, url)
+                # Pop-ups often arrive a moment after the page, so look twice before filming.
+                for wait in (1.2, 1.0):
+                    await asyncio.sleep(wait)
+                    await chrome.send("Input.dispatchKeyEvent", type="keyDown", key="Escape")
+                    await chrome.send("Input.dispatchKeyEvent", type="keyUp", key="Escape")
+                    await chrome.js(CLEAR_JS)
                 log("Recording the screen…")
                 await chrome.send(
                     "Page.startScreencast",
@@ -899,6 +952,7 @@ async def record(
                         text = _tidy(await chrome.js(TEXT_JS))
                         steps[0]["text"] = text[:300]
                         await tour
+                        await asyncio.sleep(max(0.0, hold))
                     finally:
                         tour.cancel()
                         with suppress(BaseException):
@@ -916,6 +970,8 @@ async def record(
             "title": title,
             "text": text[:1500],
             "steps": steps,
+            # When the picture changed, so nobody shows the same still screen twice in a row.
+            "changes": sorted({round(at - film.frames[0][0], 1) for at, _ in film.frames})[:600],
         }
     finally:
         shutil.rmtree(pictures, ignore_errors=True)
