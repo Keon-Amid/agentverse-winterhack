@@ -57,9 +57,9 @@ flowchart LR
 
 | Creation | Builder | What it does in our product |
 |---|---|---|
-| **Need-to-Know Redactor** | nianniaw | Runs straight from Scout's chat, and is the agent Benchmark tests in our demo. |
+| **Need-to-Know Redactor** | nianniaw | Runs straight from Scout's chat. It's also the agent Benchmark tests when you say "show me a live test". |
 | **Agentverse Call Adapter** | tasos ([AVemmos](https://github.com/AVemmos/sublet-skills)) | How Scout calls a bought agent from its own code. |
-| **Memory Store** | jasimarshad | Scout's log of Benchmark's verdicts. |
+| **Memory Store** | jasimarshad | Scout's log of the agents that passed Benchmark. |
 
 Credits: [BOUGHT.md](BOUGHT.md).
 
