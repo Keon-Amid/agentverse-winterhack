@@ -239,6 +239,11 @@ def test_one_credit():
         "show me the verified agents",
         "who passed Benchmark?",
         "list tested agents",
+        "@use-scout list validated agents",
+        "verified agents",
+        "Can you show me all the agents you’ve verified?",
+        "Which ones are approved by Benchmark, and what's their scores?",
+        "any verified agents yet?",
     ],
 )
 def test_verification_status_without_reports(question):
@@ -253,6 +258,9 @@ def test_verification_status_without_reports(question):
         "I need a verified voice agent, 20 credits",
         "we're building a tool that verifies invoices",
         "I need something to test my agent",
+        "an agent that lists verified news",
+        "a tested agent for captions",
+        "which verified agent can translate text?",
     ],
 )
 def test_verification_words_in_jobs(job):

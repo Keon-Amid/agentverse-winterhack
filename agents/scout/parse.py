@@ -133,19 +133,23 @@ def wants_help(text: str) -> bool:
     return bool(_HELP.fullmatch(text.strip()))
 
 
-_VERIFICATION = re.compile(
-    r"(?:please )?(?:"
-    r"(?:what|which|who)(?: (?:marketplace )?(?:agents|projects|listings))? "
-    r"(?:(?:(?:are|were|is|was|have been|has been|has benchmark|have you) )?"
-    r"(?:verified|tested)(?: by benchmark)?|(?:(?:has|have) )?passed benchmark)"
-    r"|(?:show(?: me)?|list)(?: all)?(?: the)? (?:verified|tested) (?:agents|projects|listings)"
-    r")(?: so far| yet| to date)?[?!.]*",
-    re.IGNORECASE,
+# People ask for the list in many ways ("list validated agents"), so check every word instead of
+# matching whole sentences. Any other word, like "need" or "translation", makes it a job.
+_STATUS_WORD = re.compile(
+    r"verified|validated|tested|benchmarked|certified|approved|vetted|checked|passed|scores"
+)
+_LIST_WORD = re.compile(
+    r"what|what's|whats|which|who|show|list|see|view|give|me|us|all|any|every|the|a|an|of|that|"
+    r"agents?|projects?|listings?|creations?|ones?|marketplace|"
+    r"are|is|were|was|have|has|been|did|so|far|yet|to|date|already|now|currently|today|"
+    r"by|with|and|their|its|benchmark|benchmark's|you|you've|your|can|could|please|scout|hi|hey"
 )
 
 
 def wants_verification_status(text: str) -> bool:
-    return bool(_VERIFICATION.fullmatch(" ".join(text.split())))
+    words = re.findall(r"[\w']+", text.casefold().replace("’", "'"))
+    status = [w for w in words if _STATUS_WORD.fullmatch(w)]
+    return bool(status) and all(w in status or _LIST_WORD.fullmatch(w) for w in words)
 
 
 _SHOP = re.compile(
@@ -167,12 +171,16 @@ def parse_request(text: str, previous: Request | None = None, *, repo=False) -> 
     job = _SHOP.sub("", job)
     job = re.sub(r"([.?!])[.?!\s]+$", r"\1", job)
     privacy_followup = bool(previous and _PRIVACY_ONLY.fullmatch(job.strip(" ,")))
-    if privacy_followup or not _FILLER.sub("", job) or (
-        previous
-        and re.fullmatch(
-            r"(?:(?:can|could) (?:we|you) )?(?:revisit (?:that|it)|go cheaper)[?.!]*",
-            job.strip(),
-            re.IGNORECASE,
+    if (
+        privacy_followup
+        or not _FILLER.sub("", job)
+        or (
+            previous
+            and re.fullmatch(
+                r"(?:(?:can|could) (?:we|you) )?(?:revisit (?:that|it)|go cheaper)[?.!]*",
+                job.strip(),
+                re.IGNORECASE,
+            )
         )
     ):
         return Request(
@@ -220,7 +228,7 @@ def named_question(text: str) -> tuple[str | None, str]:
     name = match["quoted"] or match["title"]
     if not _FILLER.sub("", name) or name.lower() in _WORDS:
         return None, text
-    rest = text.strip()[match.end():].strip(" ,.!?")
+    rest = text.strip()[match.end() :].strip(" ,.!?")
     return name, rest
 
 
