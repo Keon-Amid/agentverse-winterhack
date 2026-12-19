@@ -13,6 +13,7 @@ from uagents_core.contrib.protocols.chat import (
 )
 
 from agents.common import chat_reply
+from agents.scout.benchmark import HANDLES
 from agents.scout.chat import BENCHMARK, refresh_market, respond, startup
 
 purchases = None
@@ -27,6 +28,9 @@ async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
         )
         return
     text = " ".join(c.text for c in msg.content if isinstance(c, TextContent)).strip()
+    if sender != BENCHMARK:
+        # ASI:One puts the agent's @handle in front: "@use-scout what about 10?".
+        text = HANDLES.sub("", text).strip() or text
     session = (sender, ctx.session)
     answer = await respond(text, session, purchases=purchases) if sender == BENCHMARK else None
     if sender == BENCHMARK and answer is None:

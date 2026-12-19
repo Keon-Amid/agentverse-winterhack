@@ -772,3 +772,13 @@ def test_all_untested(caller):
         "Benchmark could not test: Studio\n\nNone of these passed. I would not buy them."
     )
     assert not chat._reports and not reports.REPORTS.exists()
+
+
+def test_asi_one_handle_is_ignored():
+    # ASI:One sends "@use-scout <message>" when the buyer mentions Scout.
+    plain = send("hi", sender=OTHER, session="a")
+    assert send("@use-scout hi", sender=OTHER, session="b") == plain
+    assert "@use-scout" not in plain
+    first = send("@use-scout Voice and captions for our video", sender=OTHER, session="c")
+    assert send("@use-scout what about 10?", sender=OTHER, session="c") != first
+    assert "10 credits" in send("@use-scout what about 10?", sender=OTHER, session="c")
