@@ -50,8 +50,16 @@ async def no_model(*_):
 
 
 def talk(desk, *messages, chat="buyer"):
+    """The replies. A long script sends "On it" first; here we wait and keep what follows."""
+
     async def run():
-        return [await desk.answer(chat, message) for message in messages]
+        replies = []
+        for message in messages:
+            reply = await desk.answer(chat, message)
+            if isinstance(reply, Later) and reply.now.startswith("On it."):
+                reply = await reply.later
+            replies.append(reply)
+        return replies
 
     return asyncio.run(run())
 
@@ -197,7 +205,7 @@ def test_the_link_opens_the_same_scenes_in_the_real_studio(tmp_path):
             "https://pitch.example/",
         )
         reply = await desk.answer("buyer", PROJECT)
-        link = reply.split("record your voice:** ")[1].split()[0]
+        link = reply.split("your own recordings at ")[1].split()[0]
         assert link.startswith("https://pitch.example/make#")
         async with TestClient(TestServer(make_app(tmp_path, model, Pictures()))) as studio:
             page = await studio.get(f"/api/drafts/{link.rsplit('#', 1)[1]}")
@@ -460,3 +468,36 @@ def test_remembers_filmed_seconds_from_before_they_were_counted(tmp_path, monkey
     memory.write_text(json.dumps(old))
     desk = Desk(Writer(), no_model, memory=memory, film=fake_film)
     assert talk(desk, PROJECT, "film it", chat="b|1")[1] == agent.SOLD_OUT
+
+
+def test_commands_are_understood_however_they_are_phrased():
+    for said, wanted in [
+        ("can you film it please", "film"), ("ok film the video now", "film"),
+        ("send me the captions", "captions"), ("subtitles please", "captions"),
+        ("write my listing", "listing"), ("start over", "new"), ("new video", "new"),
+        ("film it at night", None), ("make it feel like a film noir", None),
+        ("start", None), ("add captions about pricing to scene two and three please", None),
+    ]:  # fmt: skip
+        assert agent.asks_for(said) == wanted, said
+
+
+def test_a_long_script_says_it_is_working_and_a_filmed_video_comes_back_narrated():
+    async def film(chat, scenes):
+        return "https://watch.example/v/abc", True, "abc"
+
+    desk = Desk(Writer(), no_model, film=film, public_url="https://studio.example")
+
+    async def run():
+        slow = await desk.answer("buyer", f"Make it 2 minutes. {PROJECT}")
+        assert isinstance(slow, Later) and slow.now.startswith(
+            "On it. Writing your video (2 minutes)"
+        )
+        assert await desk.answer("buyer", "captions") == agent.WORKING  # still writing
+        assert "draft 1" in await slow.later
+        await desk.answer("buyer", "make it 20 seconds")
+        filming = await desk.answer("buyer", "can you film it please")
+        return await filming.later
+
+    ready = asyncio.run(run())
+    assert "https://watch.example/v/abc" in ready and "An AI voice reads your script." in ready
+    assert "Record over it here: https://studio.example/#abc" in ready
