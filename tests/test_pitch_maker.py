@@ -614,3 +614,40 @@ def test_a_project_made_of_agents_is_shown_by_filming_real_answers_from_them(tmp
         "no page to open and no agents to talk to"
         in asyncio.run(go(none_found))["chat"][-1]["text"]
     )
+
+
+def gray(out):
+    still = ["-f", "lavfi", "-i", "color=c=gray:s=2560x1408", "-frames:v", "1", str(out)]
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *still], check=True, stdin=subprocess.DEVNULL)
+
+
+def test_without_ai_footage_scenes_are_title_cards_that_cost_nothing(tmp_path):
+    drawn = []
+
+    async def draw_cards(pages):
+        for page, out in pages:
+            drawn.append(page)
+            gray(out)
+
+    async def go():
+        answers = [scenes(ONE, TWO) | {"title_1": "A messy inbox."}]
+
+        async def ask(brief, data, schema):
+            return answers.pop(0)
+
+        runware = FakeRunware()
+        app = make_app(tmp_path, ask, runware, ai_footage=False, draw_cards=draw_cards)
+        async with TestClient(TestServer(app)) as client:
+            draft = await (
+                await client.post("/api/drafts", json={"text": "# Inbox Zero\nx"})
+            ).json()
+            filmed = await (await client.post(f"/api/drafts/{draft['id']}/film")).json()
+            return draft, filmed, runware
+
+    draft, filmed, runware = asyncio.run(go())
+    assert [s["card"] for s in draft["scenes"]] == [True, True] and draft["price"] == 0
+    assert (
+        "A messy inbox</h1>" in drawn[0] and "Inbox Zero" in drawn[0]
+    )  # headline and project name
+    assert ONE[0] not in drawn[0] and TWO[0] in drawn[1]  # no headline: the line itself is the card
+    assert runware.drawn == [] and runware.filmed == [] and filmed["spent"] == 0 and filmed["film"]

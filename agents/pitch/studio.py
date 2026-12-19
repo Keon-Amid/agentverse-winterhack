@@ -14,7 +14,7 @@ from pathlib import Path
 from aiohttp import ClientError, web
 from dotenv import load_dotenv
 
-from agents.pitch import maker, public, repo
+from agents.pitch import cards, maker, public, repo
 from agents.pitch.media import MediaError, lay_voice, mix, segment, video_seconds
 from agents.pitch.timing import as_json, time_script, to_srt
 from agents.scoring import AskModel, ScoringError
@@ -43,6 +43,8 @@ RUNWARE = web.AppKey("runware", maker.Runware)
 READ = web.AppKey("read", object)
 TOUR = web.AppKey("tour", object)
 TALK = web.AppKey("talk", object)
+CARDS = web.AppKey("cards", object)
+AI_FOOTAGE = web.AppKey("ai_footage", bool)
 STATUS = web.AppKey("status", list)
 CAMERA = web.AppKey("camera", asyncio.Lock)
 BUSY = web.AppKey("busy", set)
@@ -237,7 +239,10 @@ class Draft:
             self.path.mkdir(parents=True)
             self.data = {"chat": [], "scenes": [], "spent": 0.0, "film": None}
             self.data["look"] = maker.DEFAULT_LOOK
+            self.data["ai"] = request.app[AI_FOOTAGE]
+            self._cards = request.app[CARDS]
         elif re.fullmatch(r"[0-9a-f]{12}", name) and (self.path / "draft.json").is_file():
+            self._cards = request.app[CARDS]
             self.data = json.loads((self.path / "draft.json").read_text())
         else:
             raise web.HTTPNotFound(text="That draft doesn't exist.")
@@ -265,6 +270,7 @@ class Draft:
                 "say": scene["say"], "picture": scene["picture"], "seconds": scene["seconds"],
                 "own": "own" in scene,
                 "product": bool(scene.get("product")) and "own" in scene,
+                "card": bool(scene.get("card")) and "own" not in scene,
                 "still": f"{base}/{scene['still']}" if "still" in scene else None,
                 "clip": f"{base}/{maker.clip_name(scene, self.look)}" if ready else None,
             })  # fmt: skip
@@ -303,6 +309,21 @@ class Draft:
             scenes[n]["still"] = name
 
         blank = [n for n, s in enumerate(scenes) if "still" not in s and "own" not in s]
+        if blank and not self.data.get("ai", True):
+            # No AI footage: scenes without real footage become title cards, for free.
+            try:
+                pages = []
+                for n in blank:
+                    name = f"still-{secrets.token_hex(6)}.png"
+                    page = cards.card(scenes[n], self.data.get("name", ""), n + 1, len(scenes))
+                    pages.append((page, self.path / name, n))
+                await self._cards([(page, out) for page, out, _ in pages])
+                for _, out, n in pages:
+                    scenes[n].update(still=out.name, card=True)
+                self.save()
+                return
+            except Exception:  # no Chrome here: fall back to drawn pictures
+                logger.exception("drawing the title cards failed")
         await self._all(one(n) for n in blank if models[n] is None)
         await self._all(one(n) for n in blank if models[n] is not None)
 
@@ -322,6 +343,10 @@ class Draft:
 
     async def film(self, runware: maker.Runware) -> None:
         async def one(scene: dict) -> None:
+            if scene.get("card"):
+                out = self.path / maker.clip_name(scene, self.look)
+                await cards.clip(self.path / scene["still"], scene["seconds"], out)
+                return
             extra = () if self.look == maker.DEFAULT_LOOK else (self.look,)
             cost = await runware.film(
                 scene["picture"],
@@ -376,6 +401,8 @@ async def tell(request: web.Request) -> web.Response:
         barred = bool(wanted) and not body["product"]
     with Draft(request, new="id" not in request.match_info) as draft:
         try:
+            if isinstance(body.get("ai"), bool) and not draft.data["scenes"]:
+                draft.data["ai"] = body["ai"]
             recording, problem = None, ""
             if body.get("product") and not draft.data["scenes"]:
                 try:
@@ -410,6 +437,8 @@ async def tell(request: web.Request) -> web.Response:
                     )
             if recording:
                 told += "\n\n" + maker.seen_on_screen(recording)
+            heading = re.search(r"^#\s+(.{2,60})$", told, re.MULTILINE)
+            draft.data.setdefault("name", heading[1].strip() if heading else "")
             chat = [*draft.data["chat"], {"from": "customer", "text": told}]
             status.append("Writing the scenes…")
             scenes, note = await maker.write_scenes(
@@ -583,7 +612,10 @@ def make_app(
     read=READ_HERE,
     tour=repo.film_product,
     talk=None,
+    ai_footage: bool = True,
+    draw_cards=cards.draw,
 ) -> web.Application:
+    """`ai_footage` False makes title cards instead of AI-drawn scenes unless a draft asks for AI."""
     app = web.Application(client_max_size=MAX_UPLOAD, middlewares=[plain_errors])
     app[ROOT] = root
     app[ASK] = ask
@@ -592,6 +624,8 @@ def make_app(
     app[READ] = read
     app[TOUR] = tour
     app[TALK] = talk or film_agents
+    app[AI_FOOTAGE] = ai_footage
+    app[CARDS] = draw_cards
     app[STATUS] = []
     app[CAMERA] = asyncio.Lock()
     app.add_routes([
@@ -620,4 +654,6 @@ def make_app(
 
 if __name__ == "__main__":
     load_dotenv()
-    web.run_app(make_app(), host="127.0.0.1", port=PORT)
+    # Keon's rule: a video shows the real project, not invented people and robots. AI footage is
+    # only used when someone ticks the box for it.
+    web.run_app(make_app(ai_footage=False), host="127.0.0.1", port=PORT)
