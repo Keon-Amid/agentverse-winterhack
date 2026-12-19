@@ -34,6 +34,7 @@ STUDIO_API = "http://127.0.0.1:8010"
 # Marks the studio requests we make for a chat customer, so the studio treats them as a stranger:
 # the shared filming budget applies and nothing runs on this machine for them.
 CUSTOMER = {"X-Forwarded-For": "asi-one"}
+FILM_TRIES = 3  # a clip sometimes fails at Runware; the studio keeps the rest, so we ask again
 FILM_TIMEOUT = 1800  # a 3-minute video is about 24 clips, four at a time: ten minutes or more
 MEMORY = Path("out/pitch/chats.json")
 PROFILE = Path(__file__).with_name("profile.md")
@@ -326,6 +327,10 @@ class Desk:
         # A message with a public web address is written by the studio, which records that site
         # and puts the real footage into the scenes it fits.
         self._studio_write = studio_write if site_in else None
+        try:
+            self._films_drafts = "draft" in inspect.signature(film).parameters if film else False
+        except (TypeError, ValueError):
+            self._films_drafts = False
         self._site_in = site_in
         # Saves what the customer said and returns its id. Given only when the studio is public;
         # then every reply is a link to it and nothing below is used.
@@ -456,6 +461,7 @@ class Desk:
         length = {"seconds": target} if (self._sets_length and target) else {}
         scenes, note = await self._write_scenes(said, state["scenes"], self._ask_model, **length)
         state.update(
+            draft=None,  # the studio draft held the old scenes
             chat=[*said, {"from": "crew", "text": note}],
             scenes=scenes,
             changes=state["changes"] + 1,
@@ -556,6 +562,11 @@ class Desk:
 
     async def _finish_filming(self, state: dict) -> str:
         try:
+            if not state.get("draft") and self._save_draft and self._films_drafts:
+                # Remembered with the chat, so a restart or a second try reuses the paid clips.
+                saved = self._save_draft(state["chat"], state["scenes"])
+                state["draft"] = saved.rsplit("#", 1)[-1]
+                self._remember()
             draft = {"draft": state["draft"]} if state.get("draft") else {}
             filmed = await self._film(state["chat"], state["scenes"], **draft)
         except MediaError as error:
@@ -731,7 +742,11 @@ def _captions(scenes: list[dict]) -> str:
 
 
 def studio_film(
-    video_url: str, save_draft: SaveDraft, studio: str = STUDIO_API, timeout: float = FILM_TIMEOUT
+    video_url: str,
+    save_draft: SaveDraft,
+    studio: str = STUDIO_API,
+    timeout: float = FILM_TIMEOUT,
+    retry_after: float = 5,
 ) -> Film:
     """Films through the studio, which draws, films and joins the scenes. `video_url` is the
     public address of the watch pages (agents/pitch/share.py).
@@ -752,12 +767,19 @@ def studio_film(
             async with aiohttp.ClientSession(
                 timeout=aiohttp.ClientTimeout(total=timeout), headers=CUSTOMER
             ) as session:
-                async with session.post(f"{studio}/api/drafts/{draft}/film") as response:
-                    if response.status != 200:
+                for attempt in range(FILM_TRIES):
+                    async with session.post(f"{studio}/api/drafts/{draft}/film") as response:
+                        if response.status == 200:
+                            project = (await response.json())["film"]
+                            break
                         problem = " ".join((await response.text()).split())[:300]
-                        # 400, 409 and 502 come with a sentence written for the customer.
+                    logger.warning("filming %s failed (%s): %s", draft, response.status, problem)
+                    # 400 means the studio is done and one clip failed. It kept the finished
+                    # clips, so asking again films only what is missing. Anything else may still
+                    # be running, and asking again could pay twice.
+                    if response.status != 400 or attempt + 1 == FILM_TRIES:
                         raise MediaError(problem if response.status in (400, 409, 502) else SORRY)
-                    project = (await response.json())["film"]
+                    await asyncio.sleep(retry_after)
                 link = f"{video_url.rstrip('/')}/v/{project}"
                 return link, await narrate(session, f"{studio}/api/projects/{project}"), project
         except (aiohttp.ClientError, TimeoutError, ValueError, KeyError) as error:

@@ -611,3 +611,54 @@ def test_the_chat_describes_what_will_really_be_filmed():
     board = agent.storyboard(scenes, "Done.", 1)
     assert "*On screen: the headline “Buying Agents Is a Gamble” over moving footage.*" in board
     assert "Office workers" not in board and "your real product, recorded from your site" in board
+
+
+def test_a_failed_clip_is_asked_for_again_and_the_same_footage_is_reused(tmp_path):
+    from aiohttp import web
+    from aiohttp.test_utils import TestServer
+
+    calls, saved = [], []
+
+    async def film(request):
+        calls.append(request.match_info["id"])
+        assert request.headers["X-Forwarded-For"] == "asi-one"
+        if len(calls) == 1:
+            return web.Response(status=400, text="Runware: a clip failed. Try again.")
+        return web.json_response({"film": "abc"})
+
+    async def voice(request):
+        return web.json_response({"file": "take-1.wav"}, status=201)
+
+    async def show(request):
+        return web.json_response({"takes": [{}]})
+
+    async def export(request):
+        return web.json_response({"video": "/media/abc/final.mp4"})
+
+    def save_draft(chat, scenes):
+        saved.append(len(scenes))
+        return f"http://127.0.0.1:8010/make#draft{len(saved)}"
+
+    async def run():
+        app = web.Application()
+        app.router.add_post("/api/drafts/{id}/film", film)
+        app.router.add_post("/api/projects/abc/voice", voice)
+        app.router.add_get("/api/projects/abc", show)
+        app.router.add_post("/api/projects/abc/export", export)
+        async with TestServer(app) as server:
+            films = agent.studio_film(
+                "https://watch.example", save_draft, str(server.make_url("")).rstrip("/"),
+                retry_after=0,
+            )  # fmt: skip
+            memory = tmp_path / "chats.json"
+            desk = Desk(Writer(), no_model, save_draft=save_draft, memory=memory, film=films)
+            await desk.answer("a", PROJECT)
+            ready = await (await desk.answer("a", "film it")).later
+            # After a restart the chat still knows its draft, so nothing is filmed twice.
+            again = Desk(Writer(), no_model, save_draft=save_draft, memory=memory, film=films)
+            return ready, again._chats["a"]["draft"]
+
+    ready, remembered = asyncio.run(run())
+    assert "https://watch.example/v/abc" in ready and "An AI voice reads your script." in ready
+    assert calls == ["draft1", "draft1"] and saved == [2]  # asked twice, same draft, saved once
+    assert remembered == "draft1"
