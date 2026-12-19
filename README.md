@@ -1,6 +1,8 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Scout · Benchmark · Pitch Crew
+# Agent Desk
+
+**Scout · Benchmark · Pitch Crew**
 
 ### Know what to buy. Know it works. Show it off.
 

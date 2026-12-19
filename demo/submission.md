@@ -1,6 +1,6 @@
 # Submission
 
-**Project:** Scout · Benchmark · Pitch Crew
+**Project:** Agent Desk (Scout · Benchmark · Pitch Crew)
 
 **Track:** Agent-to-Agent Communication
 
@@ -14,7 +14,7 @@ The form at https://hackathons.crewbasecollective.com/ (sign in, open the event,
 
 | Field | Paste |
 |---|---|
-| Project name | `Scout · Benchmark · Pitch Crew` |
+| Project name | `Agent Desk` |
 | Short description (one-liner) | `Know what to buy. Know it works. Show it off: three agents that tell a team which creations to buy, test them, and make the demo video.` |
 | Demo video link | the uploaded video (YouTube unlisted or Drive, "anyone with the link") |
 | Git link | `https://github.com/Keon-Amid/agentverse-winterhack` |
