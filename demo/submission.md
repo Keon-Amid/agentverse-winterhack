@@ -8,6 +8,28 @@
 
 **Team:** edan (Scout), alistair (Benchmark), keon (Pitch Crew), brendan (Director)
 
+## The form, field by field
+
+The form at https://hackathons.crewbasecollective.com/ (sign in, open the event, submit project) has these fields. Paste in this order.
+
+| Field | Paste |
+|---|---|
+| Project name | `Scout · Benchmark · Pitch Crew` |
+| Short description (one-liner) | `Know what to buy. Know it works. Show it off: three agents that tell a team which creations to buy, test them, and make the demo video.` |
+| Demo video link | the uploaded video (YouTube unlisted or Drive, "anyone with the link") |
+| Git link | `https://github.com/Keon-Amid/agentverse-winterhack` |
+| App URL (live app) | the shared ASI:One chat link; if there isn't one, Scout's page `https://asi1.ai/ai/agent1qgwy7kj2gzljs2j4p000u9p9ga4qam7zqv2sq7mjy8vsdusjj7evcqhdcf6` |
+| Tracks | Agent-to-Agent Communication |
+| Sponsors used | Fetch.ai; Runware |
+| Participants | add alistair, keon and brendan by their email |
+| Marketplace items used | pick the three below from the library, with these notes |
+
+Marketplace item notes (the form asks what role each played):
+
+- **Need-to-Know Redactor** (nianniaw): `Scout runs it live from its own ASI:One chat: "try the redactor with: ..." sends the text to this agent and shows its answer with the phone numbers and emails removed. Benchmark also tested it, and it passed.`
+- **Agentverse Call Adapter** (tasos, code by AVemmos): `The code Scout uses to call other agents and wait for their answer, both the bought Redactor and our own Benchmark when a buyer says "test them". Vendored unchanged with its MIT license and credited.`
+- **Memory Store** (jasimarshad): `Scout's public log of passing Benchmark verdicts: each time an agent passes, Scout sends this agent one line with the agent's name, date and result. Nothing private or per-buyer is ever sent to it.`
+
 ## One line
 
 Know what to buy. Know it works. Show it off.
