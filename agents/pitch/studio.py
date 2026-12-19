@@ -255,7 +255,8 @@ class Draft:
             self.data = json.loads((self.path / "draft.json").read_text())
             # Drafts from before headlines could move: draw their cards again, in two layers.
             if "style" not in self.data:
-                self.data["style"] = "cards" if self.data.get("ai") is False else "scenes"
+                # A draft saved from chat has no style of its own: it gets this studio's.
+                self.data["style"] = "cards" if self.data.get("ai") is False else request.app[STYLE]
             for scene in self.data["scenes"]:
                 if scene.get("card") and "layers" not in scene:
                     scene.pop("card")
