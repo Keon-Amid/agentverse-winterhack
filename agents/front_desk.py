@@ -93,6 +93,11 @@ OURSELVES = (
 
 AGAIN_HINT = 'Fixed something? Say "test again". I\'ll repeat the same test and show what changed.'
 
+MADE_UP_HINT = (
+    "Does it need something real, like a link or an order number? I made mine up. Send its address "
+    'again, and end with "Job:" and the exact message to give it.'
+)
+
 CHECK_DOES_NOT_FIT = (
     "I ran the normal test instead of the check you asked for. That check has an agent rewrite a "
     "short text, which isn't what this one does, so it wouldn't be fair."
@@ -345,6 +350,8 @@ class FrontDesk:
             for report in fails:
                 self._in_background(self._share(report))
             follow_ups = [test.note] if reports and test.note else []
+            if fails and test.job is None:
+                follow_ups.append(MADE_UP_HINT)
             if fails:
                 follow_ups.append(FAIL_IS_COUNTED if test.owned else FOR_BUYERS)
             if test.owned and any(not c.passed for r in reports.values() for c in r.checks):

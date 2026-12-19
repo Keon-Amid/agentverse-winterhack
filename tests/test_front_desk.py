@@ -352,6 +352,17 @@ def test_a_live_test_needs_no_address(ask):
     assert "Since last time" in again[0] and not front.asked
 
 
+def test_a_fail_on_made_up_messages_says_how_to_use_a_real_one():
+    for text, passes, hinted in (
+        (f"Test my {THEM}. It plans trips.", False, True),
+        (f"Test my {THEM}. It plans trips.", True, False),
+        (f"Test my {THEM}. Job: {JOB}", False, False),
+    ):
+        front, _ = desk(passes=passes)
+        (report,) = chat_with(front, text)
+        assert (front_desk.MADE_UP_HINT in "".join(report)) is hinted, text
+
+
 def test_test_again_needs_a_test_in_this_chat():
     front, tested = desk(reply="Which agent?")
     assert chat_with(front, "test again") == ["Which agent?"] and not tested
