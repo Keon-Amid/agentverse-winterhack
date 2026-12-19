@@ -71,6 +71,11 @@ HELP = (
 )
 CANT_WRITE = "I can't write that right now. Please try again in a minute."
 SLOW_SECONDS = 45  # a longer script, or one from a repo, takes a minute or more to write
+RECORDING = (
+    "On it. I'm opening {site}, clicking through it and recording the screen, then writing your "
+    "video around what I saw. This takes a few minutes, and I'll send the scenes here when "
+    "they're done."
+)
 WRITING = (
     "On it. Writing {what} takes a minute or two, and I'll send the scenes here when they're done."
 )
@@ -270,6 +275,9 @@ ReadRepo = Callable[[str], Awaitable[str | None]]
 # Films the scenes and returns the public page to watch the video on. Costs money.
 # Films the scenes. Returns the link to watch it, or (link, narrated, project id).
 Film = Callable[[list[dict], list[dict]], Awaitable[str | tuple[str, bool, str]]]
+# Writes or changes a video in the studio: (draft id or None, message, seconds or None) gives
+# (draft id, scenes, note). Used when the customer's own website is recorded.
+StudioWrite = Callable[[str | None, str, int | None], Awaitable[tuple[str, list[dict], str]]]
 
 
 # With a public studio page, the chat is only the way in: Keon prefers the page to the chat.
@@ -310,7 +318,13 @@ class Desk:
         read_repo: ReadRepo | None = None,
         film: Film | None = None,
         open_door: Callable[[str], str] | None = None,
+        studio_write: StudioWrite | None = None,
+        site_in: Callable[[str], str | None] | None = None,
     ):
+        # A message with a public web address is written by the studio, which records that site
+        # and puts the real footage into the scenes it fits.
+        self._studio_write = studio_write if site_in else None
+        self._site_in = site_in
         # Saves what the customer said and returns its id. Given only when the studio is public;
         # then every reply is a link to it and nothing below is used.
         self._open_door = open_door if public_url else None
@@ -403,12 +417,16 @@ class Desk:
 
         first = not state["scenes"]
         length = state["seconds"] or sum(scene["seconds"] for scene in state["scenes"])
-        if not (repo or length > SLOW_SECONDS):
+        site = self._site_in(text) if (self._studio_write and first) else None
+        if site:
+            state["site"] = site
+        if not (repo or length > SLOW_SECONDS or state.get("site")):
             return await self._write(state, text, repo, asked, first)
         # This takes a minute or more, so say so now and send the video when it's written.
         state["writing"] = True
         what = f"your video ({length_text(length)})" if length else "your video"
-        return Later(WRITING.format(what=what), self._write_later(state, text, repo, asked, first))
+        now = RECORDING.format(site=site) if site else WRITING.format(what=what)
+        return Later(now, self._write_later(state, text, repo, asked, first))
 
     async def _write_later(self, state: dict, *args) -> str:
         try:
@@ -421,6 +439,8 @@ class Desk:
             state["writing"] = False
 
     async def _write(self, state: dict, text: str, repo, asked: int | None, first: bool) -> str:
+        if state.get("site"):
+            return await self._write_in_studio(state, text, asked, first)
         if repo:
             name = f"{repo[1]}/{repo[2].removesuffix('.git').rstrip('.')}"
             readme = await self._read_repo(f"https://github.com/{name}")
@@ -442,6 +462,36 @@ class Desk:
         self._remember()
         if repo:
             note = f"I read the README of github.com/{name}. {note}"
+        return storyboard(
+            scenes,
+            note,
+            state["changes"],
+            self._page(state),
+            about_length=self._about_length(state, scenes, asked, first),
+            about_filming=self._about_filming(state, scenes),
+        )
+
+    async def _write_in_studio(self, state: dict, text: str, asked: int | None, first: bool) -> str:
+        """The studio records the customer's site, writes the scenes and keeps the draft."""
+        target = state["seconds"] if (asked is not None or first) else None
+        try:
+            draft, scenes, note = await self._studio_write(state.get("draft"), text, target)
+        except MediaError:
+            if first:
+                state["site"] = None  # the next message is written here, without the recording
+            raise
+        state.update(
+            draft=draft,
+            chat=[
+                *state["chat"],
+                {"from": "customer", "text": text},
+                {"from": "crew", "text": note},
+            ],
+            scenes=scenes,
+            changes=state["changes"] + 1,
+            quiet=False,
+        )
+        self._remember()
         return storyboard(
             scenes,
             note,
@@ -501,7 +551,8 @@ class Desk:
 
     async def _finish_filming(self, state: dict) -> str:
         try:
-            filmed = await self._film(state["chat"], state["scenes"])
+            draft = {"draft": state["draft"]} if state.get("draft") else {}
+            filmed = await self._film(state["chat"], state["scenes"], **draft)
         except MediaError as error:
             return DIDNT_FILM.format(problem=error)
         finally:
@@ -519,6 +570,8 @@ class Desk:
         """The studio page for these scenes, if customers can reach the studio."""
         if not (self._public_url and self._save_draft):
             return ""
+        if state.get("draft"):
+            return f"{self._public_url}/make#{state['draft']}"
         local = self._save_draft(state["chat"], state["scenes"])
         return f"{self._public_url}/make#{local.rsplit('#', 1)[-1]}"
 
@@ -557,7 +610,7 @@ class Desk:
     def _remember(self) -> None:
         if self._memory:
             self._memory.parent.mkdir(parents=True, exist_ok=True)
-            keep = ("chat", "scenes", "changes", "film", "film_seconds", "seconds")
+            keep = ("chat", "scenes", "changes", "film", "film_seconds", "seconds", "site", "draft")
             saved = {chat: {k: s[k] for k in keep} for chat, s in self._chats.items()}
             self._memory.write_text(json.dumps(saved, indent=1))
 
@@ -571,6 +624,8 @@ def _fresh() -> dict:
         "film": "",
         "filming": False,
         "writing": False,
+        "site": None,  # the customer's own web address, if the studio recorded it
+        "draft": None,  # the studio draft that holds that recording
         "film_seconds": 0,  # booked against MAX_FILMED_SECONDS
         "seconds": None,  # the length the customer asked for, if they did
     }
@@ -592,6 +647,8 @@ def _remembered(memory: Path | None) -> dict[str, dict]:
                 "film": film,
                 "film_seconds": s.get("film_seconds", filmed),
                 "seconds": s.get("seconds"),
+                "site": s.get("site"),
+                "draft": s.get("draft"),
             }
         return chats
     except (OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -628,7 +685,9 @@ def storyboard(
         parts, start = [head], 0
         for number, scene in enumerate(scenes, 1):
             lines = [f"**{number}. {clock_time(start)}** “{scene['say']}”"]
-            if picture_limit != 0:
+            if scene.get("product"):
+                lines.append("*On screen: your real product, recorded from your site.*")
+            elif picture_limit != 0:
                 lines.append(f"*On screen: {_clipped(scene['picture'], picture_limit)}*")
             parts.append("\n\n".join(lines))
             start += scene["seconds"]
@@ -674,13 +733,13 @@ def studio_film(
 
     drafts: dict[str, str] = {}
 
-    async def film(chat: list[dict], scenes: list[dict]) -> str:
+    async def film(chat: list[dict], scenes: list[dict], draft: str | None = None) -> str:
         # The same scenes go back to the same draft, so a second try reuses the clips already
-        # paid for instead of filming them again.
+        # paid for instead of filming them again. A draft the studio wrote is filmed as it is.
         same = json.dumps(scenes, sort_keys=True)
-        if same not in drafts:
+        if draft is None and same not in drafts:
             drafts[same] = save_draft(chat, scenes).rsplit("#", 1)[-1]
-        draft = drafts[same]
+        draft = draft or drafts[same]
         try:
             async with aiohttp.ClientSession(
                 timeout=aiohttp.ClientTimeout(total=timeout), headers=CUSTOMER
@@ -713,6 +772,41 @@ def studio_film(
             return False
 
     return film
+
+
+def studio_writer(studio: str = STUDIO_API, timeout: float = FILM_TIMEOUT) -> StudioWrite:
+    """Writes through the studio, as a stranger: it records only a public web address."""
+
+    async def write(draft: str | None, text: str, seconds: int | None):
+        url = f"{studio}/api/drafts" + (f"/{draft}/chat" if draft else "")
+        body = {"text": text, "product": True} | ({"seconds": seconds} if seconds else {})
+        try:
+            async with (
+                aiohttp.ClientSession(
+                    timeout=aiohttp.ClientTimeout(total=timeout), headers=CUSTOMER
+                ) as session,
+                session.post(url, json=body) as response,
+            ):
+                if response.status != 200:
+                    problem = " ".join((await response.text()).split())[:300]
+                    raise MediaError(problem if response.status in (400, 409, 502) else SORRY)
+                made = await response.json()
+            scenes = [
+                {
+                    "say": scene["say"],
+                    "picture": scene["picture"],
+                    "seconds": scene["seconds"],
+                    "product": bool(scene.get("product")),
+                }
+                for scene in made["scenes"]
+            ]
+            return made["id"], scenes, made["chat"][-1]["text"]
+        except (aiohttp.ClientError, TimeoutError, ValueError, KeyError) as error:
+            raise MediaError(
+                "My studio didn't answer. Please try again in a few minutes."
+            ) from error
+
+    return write
 
 
 def serve():
@@ -756,6 +850,8 @@ def serve():
         film=studio_film(video_url, save_draft) if video_url else None,
         # Fetch.ai's rule: the whole job is done in the chat. The studio page is an extra.
         open_door=None,
+        studio_write=studio_writer(),
+        site_in=repo.site_in,
     )
     chat = Protocol(spec=chat_protocol_spec)
     replies: set[asyncio.Task] = set()

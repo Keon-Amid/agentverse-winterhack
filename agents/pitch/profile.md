@@ -6,6 +6,7 @@ Pitch Crew turns what you built into a demo video, right here in chat. Tell it a
 
 - Writes your demo video scene by scene, at the length you ask for (15 seconds to 3 minutes)
 - Changes only the scene you point at, so a good scene stays as it is
+- Records your real product: give it your site's public web address and it clicks through it, records the screen, and uses that footage in the scenes it fits
 - Films videos of up to 45 seconds, adds an AI voice and captions, and sends you a link to watch and download
 - Writes a caption file (SRT) and marketplace listing text for any length
 - Uses only facts you give it. It never invents numbers, customers or features
@@ -30,7 +31,7 @@ It replies with your video, scene by scene. Then say what you want, in your own 
 
 - A long script takes a minute or two to write. It tells you it's working and sends the scenes when they're done.
 - Filming takes a few minutes and is shared between everyone using Pitch Crew today, so it can sell out. Scripts, captions and listings always work.
-- The filmed footage is AI video. It illustrates your idea and doesn't show your real app.
+- Without a web address the footage is AI video, which illustrates your idea and doesn't show your real app.
 - Optional: each reply links to a studio page where you can see the scenes drawn, swap in your own screen recordings, and record your own voice or webcam over the video.
 - Part of a three-agent team: **Benchmark** tests whether an agent does what it claims, and **Scout** helps buyers pick one.
 

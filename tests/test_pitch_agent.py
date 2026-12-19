@@ -501,3 +501,49 @@ def test_a_long_script_says_it_is_working_and_a_filmed_video_comes_back_narrated
     ready = asyncio.run(run())
     assert "https://watch.example/v/abc" in ready and "An AI voice reads your script." in ready
     assert "Record over it here: https://studio.example/#abc" in ready
+
+
+def test_a_public_web_address_gets_its_real_site_recorded_by_the_studio():
+    calls, filmed = [], []
+
+    async def studio_write(draft, text, seconds):
+        calls.append((draft, text, seconds))
+        if "broken.example" in text:
+            raise agent.MediaError("A recording is already running. Try again in a minute.")
+        scenes = [
+            {"say": "Guessing is slow.", "picture": "A desk.", "seconds": 4, "product": False},
+            {"say": "Here it is, live.", "picture": "The site.", "seconds": 6, "product": True},
+        ]
+        return "d1", scenes, f"Version {len(calls)}."
+
+    async def film(chat, scenes, draft=None):
+        filmed.append(draft)
+        return "https://watch.example/v/abc", True, "abc"
+
+    def site_in(text):
+        found = [word for word in text.split() if word.startswith("https://")]
+        return found[0] if found else None
+
+    desk = Desk(
+        Writer(), no_model, film=film, public_url="https://studio.example",
+        save_draft=lambda *_: "x#copy", studio_write=studio_write, site_in=site_in,
+    )  # fmt: skip
+
+    async def run():
+        first = await desk.answer("buyer", f"{PROJECT} See https://scout.example")
+        assert isinstance(first, Later) and "opening https://scout.example" in first.now
+        board = await first.later
+        changed = await desk.answer("buyer", "open with the problem instead of the desk")
+        changed = await changed.later
+        ready = await (await desk.answer("buyer", "film it")).later
+        busy = await desk.answer("other", f"{PROJECT} See https://broken.example")
+        return board, changed, ready, await busy.later
+
+    board, changed, ready, busy = asyncio.run(run())
+    assert "your real product, recorded from your site" in board and "*On screen: A desk.*" in board
+    assert "https://studio.example/make#d1" in board and "Version 2." in changed
+    assert [draft for draft, _, _ in calls][:2] == [None, "d1"]  # changes go to the same draft
+    assert (
+        filmed == ["d1"] and "watch.example/v/abc" in ready
+    )  # the recording is filmed, not a copy
+    assert busy == "A recording is already running. Try again in a minute."
