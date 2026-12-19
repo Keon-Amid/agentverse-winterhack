@@ -38,11 +38,11 @@ Credits and links are in [BOUGHT.md](../BOUGHT.md).
 
 ## Our listings
 
-Read from the marketplace at 15:47 on Dec 18. Read them again before submitting.
+Read from the marketplace at 16:44 on Dec 18. Read them again before submitting.
 
 | Listing | Builder | Credits | Buyers |
 |---|---|---|---|
-| Scout: What to Buy | goatbeast (edan) | 0 | 7 |
+| Scout: What to Buy | goatbeast (edan) | 0 | 8 |
 | Benchmark: test your AI agent and find what breaks | alistairbowieclark | 10 | 10 |
 | Pitch Crew: turn what you built into a demo video | keon | 50 | 2 |
 
