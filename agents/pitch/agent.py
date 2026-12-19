@@ -6,16 +6,17 @@ Run: uv run python -m agents.pitch.agent
 """
 
 import asyncio
+import hmac
 import inspect
 import json
 import logging
 import os
 import re
+import secrets
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 
 import aiohttp
@@ -774,6 +775,64 @@ def studio_film(
     return film
 
 
+TALK_KEY = MEMORY.with_name("talk.key")
+TALK_SECONDS = 70  # how long another agent gets to answer
+TALK_AT_ONCE, TALK_PER_HOUR, TALK_MAX = 3, 60, 2000
+ADDRESS = re.compile(r"agent1[a-z0-9]{59}")
+
+
+class Talker:
+    """Messages another agent as Pitch Crew and returns its answer, for the studio on this machine.
+
+    The studio films that conversation when a project is an agent, not a web page. Only someone who
+    can read the key file on this machine may use it, and it never messages Pitch Crew itself.
+    """
+
+    def __init__(self, send, own: str, key: str, clock: Callable[[], float] = time.monotonic):
+        self._send = send  # (address, text, timeout) gives an agents.customer.Answer
+        self._own = own
+        self._key = key
+        self._clock = clock
+        self._running = 0
+        self._recent: deque[float] = deque()
+
+    async def ask(self, key: str, address: str, text: str) -> dict:
+        nothing = {"text": "", "seconds": 0.0, "delivered": False}
+        text = text.strip()
+        if not hmac.compare_digest(key.encode(), self._key.encode()):
+            return nothing
+        if address == self._own or not ADDRESS.fullmatch(address) or not 0 < len(text) <= TALK_MAX:
+            return nothing
+        now = self._clock()
+        while self._recent and now - self._recent[0] > 3600:
+            self._recent.popleft()
+        if self._running >= TALK_AT_ONCE or len(self._recent) >= TALK_PER_HOUR:
+            return nothing
+        self._recent.append(now)
+        self._running += 1
+        try:
+            answer = await self._send(address, text, TALK_SECONDS)
+        except Exception:
+            logger.exception("asking another agent failed")
+            return nothing
+        finally:
+            self._running -= 1
+        return {
+            "text": answer.text or "",
+            "seconds": float(answer.seconds),
+            "delivered": bool(answer.delivered),
+        }
+
+
+def new_talk_key(file: Path = TALK_KEY) -> str:
+    """A fresh secret each start, readable only by this user."""
+    key = secrets.token_hex(16)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(key)
+    file.chmod(0o600)
+    return key
+
+
 def studio_writer(studio: str = STUDIO_API, timeout: float = FILM_TIMEOUT) -> StudioWrite:
     """Writes through the studio, as a stranger: it records only a public web address."""
 
@@ -811,15 +870,10 @@ def studio_writer(studio: str = STUDIO_API, timeout: float = FILM_TIMEOUT) -> St
 
 def serve():
     """Runs until stopped, answering whoever messages Pitch Crew."""
-    from uagents import Agent, Context, Protocol
-    from uagents_core.contrib.protocols.chat import (
-        ChatAcknowledgement,
-        ChatMessage,
-        TextContent,
-        chat_protocol_spec,
-    )
+    from uagents import Agent, Context, Model
 
     from agents.common import chat_reply  # also loads .env
+    from agents.customer import Customer
     from agents.pitch import repo
     from agents.pitch.maker import ask_patiently, write_scenes
     from agents.pitch.studio import save_draft
@@ -853,7 +907,6 @@ def serve():
         studio_write=studio_writer(),
         site_in=repo.site_in,
     )
-    chat = Protocol(spec=chat_protocol_spec)
     replies: set[asyncio.Task] = set()
 
     async def reply(ctx: Context, sender: str, text: str):
@@ -869,24 +922,39 @@ def serve():
         if answer:
             await ctx.send(sender, chat_reply(answer))
 
-    @chat.on_message(ChatMessage)
-    async def on_chat(ctx: Context, sender: str, msg: ChatMessage):
-        await ctx.send(
-            sender,
-            ChatAcknowledgement(timestamp=datetime.now(UTC), acknowledged_msg_id=msg.msg_id),
-        )
-        text = " ".join(c.text for c in msg.content if isinstance(c, TextContent)).strip()
-        if text:
-            # In the background: a video takes a while, and other customers shouldn't wait for it.
-            task = asyncio.create_task(reply(ctx, sender, text))
-            replies.add(task)
-            task.add_done_callback(replies.discard)
+    async def on_request(ctx: Context, sender: str, text: str):
+        # In the background: a video takes a while, and other customers shouldn't wait for it.
+        task = asyncio.create_task(reply(ctx, sender, text))
+        replies.add(task)
+        task.add_done_callback(replies.discard)
 
-    @chat.on_message(ChatAcknowledgement)
-    async def on_ack(ctx: Context, sender: str, msg: ChatAcknowledgement):
-        pass
+    # The customer helper acknowledges every message and hands us the ones that are new requests.
+    # Answers to questions we asked another agent go back to whoever asked, never to the desk, so
+    # two agents can't end up talking to each other forever.
+    customer = Customer(on_request)
 
-    agent.include(chat, publish_manifest=True)
+    async def send(address: str, text: str, timeout: float):
+        # A new context is a new conversation, so a late answer can't count for the next question.
+        return await customer.ask(agent._build_context(), address, text, timeout)
+
+    talker = Talker(send, agent.address, new_talk_key())
+
+    class Talk(Model):
+        key: str
+        address: str
+        text: str
+
+    class Said(Model):
+        text: str
+        seconds: float
+        delivered: bool
+
+    # Reachable only from this machine (uAgents' default for REST handlers), and only with the key.
+    @agent.on_rest_post("/talk", Talk, Said)
+    async def talk(ctx: Context, asked: Talk) -> Said:
+        return Said(**await talker.ask(asked.key, asked.address, asked.text))
+
+    agent.include(customer.protocol, publish_manifest=True)
     agent.run()
 
 

@@ -547,3 +547,41 @@ def test_a_public_web_address_gets_its_real_site_recorded_by_the_studio():
         filmed == ["d1"] and "watch.example/v/abc" in ready
     )  # the recording is filmed, not a copy
     assert busy == "A recording is already running. Try again in a minute."
+
+
+def test_the_studio_can_ask_another_agent_but_only_with_the_key_and_within_limits():
+    from types import SimpleNamespace
+
+    other, own, asked = "agent1" + "b" * 59, "agent1" + "a" * 59, []
+    gate = asyncio.Event()
+
+    async def send(address, text, timeout):
+        asked.append((address, text, timeout))
+        await gate.wait()
+        return SimpleNamespace(text="I test agents.", seconds=2.5, delivered=True)
+
+    now = [0.0]
+    talker = agent.Talker(send, own, "secret", clock=lambda: now[0])
+    nothing = {"text": "", "seconds": 0.0, "delivered": False}
+
+    async def run():
+        assert await talker.ask("wrong", other, "hi") == nothing
+        assert await talker.ask("secret", own, "hi") == nothing  # never itself
+        assert await talker.ask("secret", "not an address", "hi") == nothing
+        assert await talker.ask("secret", other, "  ") == nothing
+        assert asked == []
+        three = [asyncio.create_task(talker.ask("secret", other, " hi ")) for _ in range(3)]
+        await asyncio.sleep(0)
+        assert await talker.ask("secret", other, "hi") == nothing  # three are already running
+        gate.set()
+        answers = await asyncio.gather(*three)
+        for _ in range(agent.TALK_PER_HOUR - 3):
+            await talker.ask("secret", other, "hi")
+        full = await talker.ask("secret", other, "hi")
+        now[0] = 3700.0
+        return answers, full, await talker.ask("secret", other, "hi")
+
+    answers, full, later = asyncio.run(run())
+    good = {"text": "I test agents.", "seconds": 2.5, "delivered": True}
+    assert answers == [good] * 3 and asked[0] == (other, "hi", agent.TALK_SECONDS)
+    assert full == nothing and later == good  # 60 an hour, then it opens again
