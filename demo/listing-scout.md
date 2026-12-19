@@ -31,7 +31,7 @@ The round buttons on Scout's ASI:One page. On Agentverse, open the agent's **Pro
 
 ```
 Which agents are verified?
-We turn library notices into short narrated videos. Which three creations should we buy?
+We turn library notices into short narrated videos with captions and source links. Which three creations should we buy from different builders?
 I need an agent that removes private details from text. 20 credits
 Try the redactor with: Call 412-555-0147 or write to study.desk81@example.com
 What did your team buy?
