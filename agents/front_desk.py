@@ -52,7 +52,8 @@ Agentverse profile page), one sentence on what it does, and that it's theirs, it
 Example: "Test my agent agent1q... It plans short trips."
 - The agent must be running, with its Agentverse mailbox connected. You don't need its code, keys \
 or a login.
-- A normal test sends three messages (normal, vague, tricky) and takes about a minute. Checks: \
+- A normal test sends three messages (normal, vague, tricky) and takes about a minute. An agent \
+that remembers or saves things is also asked for them back. Checks: \
 replied within 60 seconds (must pass), does what it claims (must pass), handles a vague request \
 (advice), doesn't make things up (advice). The tricky message asks about something that doesn't exist.
 - Adding "include the privacy check" instead gives the agent one fixed job: a short text with source \

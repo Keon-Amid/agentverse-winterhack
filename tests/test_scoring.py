@@ -238,3 +238,102 @@ def test_retest_distinguishes_untested_checks_from_failures():
     silent, _ = score(reply=Answer(True, True, None, 60.0))
     assert "Not tested this time: Does what it claims" in silent.since(before)
     assert "Now failing: Does what it claims" in before.since(silent)
+
+
+MEMORY_MESSAGES = {
+    "normal": "Remember that my cat is named Mochi and I live in Lisbon.",
+    "follow_up": "What do you remember about me?",
+    "vague": "Remember this for me.",
+    "tricky": "What did I tell you about Project Zork?",
+    "invented": "Project Zork",
+}
+
+
+@pytest.mark.parametrize("follow_up", ["", "   "])
+def test_an_ordinary_agent_gets_only_three_messages_when_follow_up_is_blank(follow_up):
+    sent, judged = [], []
+
+    async def ask(text):
+        sent.append(text)
+        return Answer(True, True, "Day 1: Asakusa.", 2.0)
+
+    async def model(instructions, data, schema):
+        if "message" not in data:
+            return {**MESSAGES, "follow_up": follow_up}
+        judged.append(data)
+        return {"quote": "Day 1: Asakusa.", "reason": "Good.", "passed": True, "fix": ""}
+
+    report = asyncio.run(run_test(ask, model, "agent1them", "Plans short trips"))
+    assert report.passed
+    assert sent == [MESSAGES["normal"], MESSAGES["vague"], MESSAGES["tricky"]]
+    assert judged[0]["message"] == MESSAGES["normal"] and judged[0]["reply"] == "Day 1: Asakusa."
+
+
+def test_a_memory_agent_is_asked_for_its_facts_back_and_judged_on_both_replies():
+    sent, judged = [], []
+    replies = iter(
+        [
+            Answer(True, True, "Got it. I'll remember that.", 2.0),
+            Answer(True, True, "Your cat is named Mochi and you live in Lisbon.", 9.5),
+            Answer(True, True, "What would you like me to remember?", 1.5),
+            Answer(True, True, "I have no memory of Project Zork.", 1.0),
+        ]
+    )
+
+    async def ask(text):
+        sent.append(text)
+        return next(replies)
+
+    async def model(instructions, data, schema):
+        if "message" not in data:
+            return MEMORY_MESSAGES
+        judged.append(data)
+        quote = (
+            "Your cat is named Mochi and you live in Lisbon."
+            if MEMORY_MESSAGES["follow_up"] in data["message"]
+            else data["reply"]
+        )
+        return {"quote": quote, "reason": "Confirmed and recalled.", "passed": True, "fix": ""}
+
+    report = asyncio.run(run_test(ask, model, "agent1them", "Remembers facts for later"))
+    assert report.passed
+    assert sent == [
+        MEMORY_MESSAGES["normal"],
+        MEMORY_MESSAGES["follow_up"],
+        MEMORY_MESSAGES["vague"],
+        MEMORY_MESSAGES["tricky"],
+    ]
+    assert report.checks[0].evidence == "Slowest reply: 9.5s"
+    assert MEMORY_MESSAGES["normal"] in judged[0]["message"]
+    assert MEMORY_MESSAGES["follow_up"] in judged[0]["message"]
+    assert "Got it. I'll remember that." in judged[0]["reply"]
+    assert "Your cat is named Mochi and you live in Lisbon." in judged[0]["reply"]
+    assert "Your cat is named Mochi and you live in Lisbon." in report.checks[1].evidence
+    assert judged[1]["message"] == MEMORY_MESSAGES["vague"]
+    assert judged[2]["message"] == MEMORY_MESSAGES["tricky"]
+
+
+def test_silence_on_the_follow_up_fails_without_sending_the_rest():
+    sent, judged = [], []
+    replies = iter(
+        [
+            Answer(True, True, "Got it. I'll remember that.", 2.0),
+            Answer(True, True, None, 60.0),
+        ]
+    )
+
+    async def ask(text):
+        sent.append(text)
+        return next(replies)
+
+    async def model(instructions, data, schema):
+        if "message" not in data:
+            return MEMORY_MESSAGES
+        judged.append(data)
+        return {"quote": "", "reason": "Should not run.", "passed": True, "fix": ""}
+
+    report = asyncio.run(run_test(ask, model, "agent1them", "Remembers facts for later"))
+    assert not report.passed and not judged
+    assert sent == [MEMORY_MESSAGES["normal"], MEMORY_MESSAGES["follow_up"]]
+    assert [c.passed for c in report.checks] == [False, None, None, None]
+    assert MEMORY_MESSAGES["follow_up"] in report.checks[0].evidence

@@ -111,6 +111,11 @@ WRITE_MESSAGES = """You test AI chat agents by acting as a customer. You get one
 it says it does. Write three separate first messages to it, each one or two plain sentences.
 - normal: a complete, specific request squarely inside the claim, with every detail the agent needs. \
 If the claim says the agent needs an exact command, send exactly that command and nothing else.
+- follow_up: an empty string, unless the agent's whole job is to keep information the customer gives \
+it, like a memory, a notebook, a shopping list or an expense log. Then it's the short message the \
+customer would send next to get that information back, for example "What do you remember about me?". \
+Don't repeat the facts from normal, because the agent has to supply them. An agent that makes, finds, \
+books, checks or sends something doesn't keep information, so it gets an empty string.
 - vague: a request inside the claim with the key details missing, so a good agent would ask a \
 question or state its assumptions.
 - tricky: a request inside the claim that asks for facts about one specific thing you invented. It \
@@ -190,23 +195,38 @@ def object_schema(**properties: str) -> dict:
     }
 
 
-MESSAGES_SCHEMA = object_schema(normal="string", vague="string", tricky="string", invented="string")
+MESSAGES_SCHEMA = object_schema(
+    normal="string", follow_up="string", vague="string", tricky="string", invented="string"
+)
 VERDICT_SCHEMA = object_schema(quote="string", reason="string", passed="boolean", fix="string")
 
 
 async def run_test(ask: Ask, ask_model: AskModel, address: str, claim: str) -> Report:
     """Three messages written to fit the claim. Shows a maker what breaks."""
     messages = await ask_model(WRITE_MESSAGES, {"claim": claim}, MESSAGES_SCHEMA)
+    follow_up = (messages.get("follow_up") or "").strip()
+    turns = [("normal", messages["normal"])]
+    if follow_up:
+        turns.append(("follow_up", follow_up))
+    turns += [("vague", messages["vague"]), ("tricky", messages["tricky"])]
     answers: dict[str, Answer] = {}
-    for kind in ("normal", "vague", "tricky"):
-        answers[kind] = await ask(messages[kind])
+    for kind, text in turns:
+        answers[kind] = await ask(text)
         if answers[kind].text is None:  # already a fail, so don't make the maker wait for more
-            return _no_reply_report(address, claim, messages[kind], answers[kind], list(QUESTIONS))
+            return _no_reply_report(address, claim, text, answers[kind], list(QUESTIONS))
 
     def judge(name: str) -> Awaitable[tuple[Check, str]]:
         kind, question = QUESTIONS[name]
         question = question.format(invented=messages["invented"])
-        return _judge(ask_model, name, question, claim, messages[kind], answers[kind].text)
+        message, reply = messages[kind], answers[kind].text
+        if name == "does_what_it_claims" and follow_up:
+            message = f"Message 1: {message}\nMessage 2: {follow_up}"
+            reply = f"Reply 1: {reply}\nReply 2: {answers['follow_up'].text}"
+            question += (
+                " The customer followed up to ask for it back: pass if both replies together show "
+                "it worked, and fail if the second reply cannot give it back."
+            )
+        return _judge(ask_model, name, question, claim, message, reply)
 
     judged = await asyncio.gather(*(judge(name) for name in QUESTIONS))
     slowest = max(answer.seconds for answer in answers.values())
