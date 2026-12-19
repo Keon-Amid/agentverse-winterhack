@@ -21,7 +21,7 @@ Demo due tonight and no video? Tell Pitch Crew what you built, or paste your Git
 
 It only uses facts you give it, so nothing in your video is made up.
 
-Filming covers videos up to 45 seconds and is shared between everyone using Pitch Crew today, so film early. Scripts and captions work at any length. Scenes without your own site are AI video.
+Filming is shared between everyone using Pitch Crew today, so film early. Scripts and captions always work. Scenes without your own site are AI video.
 
 Test prompt: We built Scout. You tell it your job and budget, and it picks the cheapest agent on the marketplace that passed a real test. It's for teams buying agents today.
 

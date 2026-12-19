@@ -312,11 +312,26 @@ def test_a_long_video_is_script_only(monkeypatch):
     async def film(chat, scenes):
         raise AssertionError("a long video must never be filmed from chat")
 
+    monkeypatch.setattr(agent, "MAX_FILM_SECONDS", 45)  # a lower limit than the real one
     desk = Desk(Writer(), no_model, film=film)
     draft, refused = talk(desk, f"{PROJECT} Make it 3 minutes.", "film it")
     assert "up to 45 seconds from chat, so this one is script and captions only" in draft
     assert "Say **film it**" not in draft
-    assert "this video runs 3 minutes" in refused and "make it 45 seconds" in refused
+    assert "this video runs 3 minutes" in refused and "film up to 45 seconds" in refused
+
+
+def test_any_length_pitch_crew_writes_can_be_filmed():
+    asked = []
+
+    async def film(chat, scenes):
+        asked.append(sum(scene["seconds"] for scene in scenes))
+        return "https://v.example/v/0123456789ab"
+
+    desk = Desk(Writer(), no_model, film=film)
+    draft, filming = talk(desk, f"{PROJECT} Make it 3 minutes.", "film it")
+    assert "Say **film it**" in draft and "script and captions only" not in draft
+    assert "about 10 minutes" in filming.now
+    assert "is ready" in asyncio.run(filming.later) and asked == [180]
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg isn't installed")

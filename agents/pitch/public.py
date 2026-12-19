@@ -15,8 +15,8 @@ from aiohttp import web
 from agents.pitch.media import MediaError
 
 DEFAULT_ROOT = Path("out/pitch")
-# All visitors together. About $16 at $0.04 a second, the budget Keon approved for strangers.
-FILM_SECONDS = 400
+# All visitors together, chat customers included. About $40 at $0.04 a second.
+FILM_SECONDS = 1000
 WRITES = 300  # scripts written or changed; each one draws pictures and asks ASI:One
 MAX_START = 4000
 # The tunnel adds these to every request that comes from outside.

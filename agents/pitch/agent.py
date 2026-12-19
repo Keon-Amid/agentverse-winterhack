@@ -34,7 +34,7 @@ STUDIO_API = "http://127.0.0.1:8010"
 # Marks the studio requests we make for a chat customer, so the studio treats them as a stranger:
 # the shared filming budget applies and nothing runs on this machine for them.
 CUSTOMER = {"X-Forwarded-For": "asi-one"}
-FILM_TIMEOUT = 900  # Runware films the scenes one request each; several minutes is normal
+FILM_TIMEOUT = 1800  # a 3-minute video is about 24 clips, four at a time: ten minutes or more
 MEMORY = Path("out/pitch/chats.json")
 PROFILE = Path(__file__).with_name("profile.md")
 DESCRIPTION = "Describe what you built and get a demo video you can keep changing until it's right."
@@ -53,8 +53,9 @@ MAX_LENGTH = getattr(maker, "MAX_TOTAL_SECONDS", 180)
 
 # Filming is the only thing here that costs real money: about $0.04 for each second of video.
 # Keon approved about $12 for filming from chat. 400 seconds is $16 at the quality Keon chose.
-MAX_FILM_SECONDS = 45  # the longest single video filmed from chat (a 3-minute one is about $5.40)
-MAX_FILMED_SECONDS = 400  # across every chat
+# Any video Pitch Crew writes can be filmed. A 3-minute script can run a little over 3 minutes.
+MAX_FILM_SECONDS = 210
+MAX_FILMED_SECONDS = 1000  # across every chat: about $40 at $0.04 a second
 
 HELP = (
     "I'm Pitch Crew. Tell me what you built and I'll turn it into a demo video, from 15 seconds "
@@ -65,7 +66,7 @@ HELP = (
     "marketplace that passed a real test. It's for teams buying agents today.\n\n"
     "**2. Change it.** I reply with the video as scenes: what's said and what's on screen. "
     'Tell me what to change, like "make it 3 minutes" or "open with the problem".\n\n'
-    "**3. Finish it.** Say **film it** and I film a video of up to 45 seconds, add an AI voice "
+    "**3. Finish it.** Say **film it** and I film it at any length up to 3 minutes, add an AI voice "
     "and captions, and send you the link. Say **captions** for the caption file, or **listing** "
     "for marketplace listing text.\n\n"
     "I only use facts you give me, so nothing in your video is made up."
@@ -92,7 +93,7 @@ NO_README = (
     "You can also just tell me what you built and who it's for."
 )
 FILMING = (
-    "Filming your {scenes} now. This takes a few minutes, and I'll send the link here when it's "
+    "Filming your {scenes} now. This takes {wait}, and I'll send the link here when it's "
     "done. You don't need to stay on this page."
 )
 STILL_FILMING = "I'm still filming your video. I'll send the link here as soon as it's done."
@@ -109,9 +110,9 @@ ONE_EACH = "I film one video per chat, and yours is here: {link}"
 NOT_OPEN = "Filming isn't open right now. Your scenes, **captions** and **listing** still work."
 SOLD_OUT = "I've filmed all the video I can today. Your scenes, captions and listing still work."
 TOO_LONG_TO_FILM = (
-    "I can film up to 45 seconds from chat, and this video runs {length}. You still have the "
+    "I can film up to {limit} from chat, and this video runs {length}. You still have the "
     "full script above, and **captions** gives you the caption file for it. To get a filmed "
-    'version, say "make it 45 seconds" and then **film it**.'
+    'version, say "make it shorter" and then **film it**.'
 )
 LENGTH_NOTED = "Got it: {length}. Now tell me what you built and who it's for."
 DIDNT_FILM = "The filming didn't finish, and you weren't charged a video. {problem}"
@@ -525,7 +526,7 @@ class Desk:
             return ""
         if sum(scene["seconds"] for scene in scenes) > MAX_FILM_SECONDS:
             return (
-                f"I film videos of up to {MAX_FILM_SECONDS} seconds from chat, so this one is "
+                f"I film videos of up to {length_text(MAX_FILM_SECONDS)} from chat, so this one is "
                 "script and captions only."
             )
         return "Happy with it? Say **film it** and I'll film it and send you the link."
@@ -539,7 +540,9 @@ class Desk:
             return NOT_OPEN
         seconds = sum(scene["seconds"] for scene in state["scenes"])
         if seconds > MAX_FILM_SECONDS:
-            return TOO_LONG_TO_FILM.format(length=length_text(seconds))
+            return TOO_LONG_TO_FILM.format(
+                length=length_text(seconds), limit=length_text(MAX_FILM_SECONDS)
+            )
         booked = sum(s["film_seconds"] for s in self._chats.values() if s is not state)
         if booked + seconds > MAX_FILMED_SECONDS:
             return SOLD_OUT
@@ -548,7 +551,8 @@ class Desk:
         self._remember()
         count = len(state["scenes"])
         scenes = f"{count} scene{'s' if count != 1 else ''}"
-        return Later(FILMING.format(scenes=scenes), self._finish_filming(state))
+        wait = f"about {max(3, round(seconds / 18))} minutes"
+        return Later(FILMING.format(scenes=scenes, wait=wait), self._finish_filming(state))
 
     async def _finish_filming(self, state: dict) -> str:
         try:
