@@ -600,3 +600,14 @@ def test_the_studio_can_ask_another_agent_but_only_with_the_key_and_within_limit
     good = {"text": "I test agents.", "seconds": 2.5, "delivered": True}
     assert answers == [good] * 3 and asked[0] == (other, "hi", agent.TALK_SECONDS)
     assert full == nothing and later == good  # 60 an hour, then it opens again
+
+
+def test_the_chat_describes_what_will_really_be_filmed():
+    scenes = [
+        {"say": "Buying agents is a gamble.", "picture": "Office workers and orbs.", "seconds": 7,
+         "title": "Buying Agents Is a Gamble"},
+        {"say": "Here it is.", "picture": "The site.", "seconds": 6, "product": True, "title": "x"},
+    ]  # fmt: skip
+    board = agent.storyboard(scenes, "Done.", 1)
+    assert "*On screen: the headline “Buying Agents Is a Gamble” over moving footage.*" in board
+    assert "Office workers" not in board and "your real product, recorded from your site" in board

@@ -692,6 +692,9 @@ def storyboard(
             lines = [f"**{number}. {clock_time(start)}** “{scene['say']}”"]
             if scene.get("product"):
                 lines.append("*On screen: your real product, recorded from your site.*")
+            elif scene.get("title"):
+                # What gets filmed: the headline over moving footage, not a drawn scene.
+                lines.append(f"*On screen: the headline “{scene['title']}” over moving footage.*")
             elif picture_limit != 0:
                 lines.append(f"*On screen: {_clipped(scene['picture'], picture_limit)}*")
             parts.append("\n\n".join(lines))
